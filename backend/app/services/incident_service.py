@@ -1,145 +1,56 @@
 from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from backend.app.schemas.incident import (
-    IncidentCreate,
-    IncidentResponse,
-    IncidentUpdate,
-    IncidentListResponse
-)
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.enums import (
-    IncidentStatus,
-    IncidentSource,
-    Severity
-)
+from backend.app.core.enums import IncidentStatus
+from backend.app.models.incident import Incident
+from backend.app.repositories import incident_repository as repo
+from backend.app.schemas.incident import IncidentCreate, IncidentUpdate, IncidentResponse, IncidentListResponse
 
 
-# ---------------- TEMPORARY IN-MEMORY DATABASE ----------------
-
-incidents_db: dict[UUID, IncidentResponse] = {}
-
-
-# ---------------- CREATE INCIDENT ----------------
-
-def create_incident(
-    incident: IncidentCreate
-) -> IncidentResponse:
-
-    new_incident = IncidentResponse(
-        **incident.model_dump(),
-        id=uuid4(),
-        status=IncidentStatus.OPEN,
-        source=IncidentSource.MANUAL,
-        created_at=datetime.now(timezone.utc)
-    )
-
-    incidents_db[new_incident.id] = new_incident
-
-    return new_incident
+def response(row: Incident) -> IncidentResponse:
+    return IncidentResponse.model_validate(row, from_attributes=True)
 
 
-# ---------------- GET ALL INCIDENTS ----------------
-
-def get_all_incidents(
-    severity: Severity | None = None,
-    incident_status: IncidentStatus | None = None,
-    service_name: str | None = None,
-    offset: int = 0,
-    limit: int = 10
-) -> IncidentListResponse:
-
-    incidents = list(incidents_db.values())
-
-    # Filter by severity
-    if severity is not None:
-
-        incidents = [
-            incident for incident in incidents
-            if incident.severity == severity
-        ]
-
-    # Filter by status
-    if incident_status is not None:
-
-        incidents = [
-            incident for incident in incidents
-            if incident.status == incident_status
-        ]
-
-    # Filter by service name
-    if service_name is not None:
-
-        incidents = [
-            incident for incident in incidents
-            if incident.service_name == service_name.strip().lower()
-        ]
-
-    # Sort incidents by newest first
-    incidents.sort(
-        key=lambda incident: incident.created_at,
-        reverse=True
-    )
-
-    # Total matching incidents
-    total = len(incidents)
-
-    # Apply pagination
-    paginated_incidents = incidents[offset:offset + limit]
-
-    return IncidentListResponse(
-        total=total,
-        offset=offset,
-        limit=limit,
-        items=paginated_incidents
-    )
+async def create_incident(db: AsyncSession, incident: IncidentCreate):
+    async with db.begin():
+        row = Incident(**incident.model_dump())
+        db.add(row)
+        await db.flush()
+        return response(row)
 
 
-# ---------------- GET INCIDENT BY ID ----------------
-
-def get_incident_by_id(
-    incident_id: UUID
-) -> IncidentResponse | None:
-
-    return incidents_db.get(incident_id)
+async def get_all_incidents(db: AsyncSession, severity, incident_status, service_name, offset, limit):
+    total, rows = await repo.page(db, severity, incident_status, service_name, offset, limit)
+    return IncidentListResponse(total=total, offset=offset, limit=limit,
+                                items=[response(row) for row in rows])
 
 
-# ---------------- UPDATE INCIDENT ----------------
-
-def update_incident(
-    incident_id: UUID,
-    incident_update: IncidentUpdate
-) -> IncidentResponse | None:
-
-    existing_incident = incidents_db.get(incident_id)
-
-    if existing_incident is None:
-        return None
-
-    # Extract only explicitly provided fields
-    update_data = incident_update.model_dump(
-        exclude_unset=True
-    )
-
-    # Merge existing data with updated fields
-    updated_incident = IncidentResponse.model_validate({
-        **existing_incident.model_dump(),
-        **update_data
-    })
-
-    # Save updated incident
-    incidents_db[incident_id] = updated_incident
-
-    return updated_incident
+async def get_incident_by_id(db: AsyncSession, incident_id: UUID):
+    row = await repo.find(db, incident_id)
+    return response(row) if row else None
 
 
-# ---------------- DELETE INCIDENT ----------------
+async def update_incident(db: AsyncSession, incident_id: UUID, incident_update: IncidentUpdate):
+    async with db.begin():
+        row = await repo.find(db, incident_id, lock=True)
+        if row is None:
+            return None
+        for key, value in incident_update.model_dump(exclude_unset=True).items():
+            setattr(row, key, value)
+        if row.status in (IncidentStatus.RESOLVED, IncidentStatus.CLOSED):
+            row.resolved_at = row.resolved_at or datetime.now(timezone.utc)
+        else:
+            row.resolved_at = None
+        await db.flush()
+        return response(row)
 
-def delete_incident(incident_id: UUID) -> bool:
 
-    if incident_id not in incidents_db:
-        return False
-
-    del incidents_db[incident_id]
-
-    return True
+async def delete_incident(db: AsyncSession, incident_id: UUID):
+    async with db.begin():
+        row = await repo.find(db, incident_id, lock=True)
+        if row is None:
+            return False
+        await db.delete(row)
+        return True

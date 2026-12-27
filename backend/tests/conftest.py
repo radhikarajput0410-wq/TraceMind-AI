@@ -1,33 +1,34 @@
+import asyncio
+
 import pytest
-
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from backend.app.core.config import settings
 from backend.app.main import app
-from backend.app.services.incident_service import incidents_db
+from backend.app.models.incident import Incident
 
-
-# ---------------- TEST CLIENT ----------------
 
 @pytest.fixture
-def client():
+def test_store(tmp_path, monkeypatch):
+    # Every test gets its own SQLite file, even when .env points at real PostgreSQL.
+    url = f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}"
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(url))
 
+    async def prepare():
+        engine = create_async_engine(url)
+        async with engine.begin() as connection:
+            await connection.run_sync(Incident.metadata.create_all)
+        await engine.dispose()
+
+    asyncio.run(prepare())
+
+
+@pytest.fixture
+def client(test_store):
     with TestClient(app) as test_client:
         yield test_client
-
-
-# ---------------- DATABASE RESET ----------------
-
-@pytest.fixture(autouse=True)
-def reset_database():
-
-    incidents_db.clear()
-
-    yield
-
-    incidents_db.clear()
-
-
-# ---------------- SAMPLE INCIDENT DATA ----------------
 
 @pytest.fixture
 def sample_incident():

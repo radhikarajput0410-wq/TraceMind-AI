@@ -1,3 +1,4 @@
+from backend.app.db.session import lifespan
 from fastapi import FastAPI
 
 from backend.app.api.v1.incidents import (
@@ -18,6 +19,7 @@ from backend.app.core.exceptions import (
 # ---------------- APPLICATION INITIALIZATION ----------------
 
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.APP_NAME,
     description="AI-powered incident investigation platform",
     version=settings.APP_VERSION,
