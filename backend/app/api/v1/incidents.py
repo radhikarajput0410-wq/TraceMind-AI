@@ -1,3 +1,7 @@
+from typing import Annotated
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+from backend.app.db.session import get_db
 from uuid import UUID
 
 from fastapi import (
@@ -25,6 +29,8 @@ from backend.app.services import incident_service
 
 # ---------------- ROUTER CONFIGURATION ----------------
 
+Database = Annotated[AsyncSession, Depends(get_db)]
+
 router = APIRouter(
     prefix="/incidents",
     tags=["Incidents"]
@@ -38,9 +44,9 @@ router = APIRouter(
     response_model=IncidentResponse,
     status_code=status.HTTP_201_CREATED
 )
-def create_incident(incident: IncidentCreate):
+async def create_incident(db: Database, incident: IncidentCreate):
 
-    return incident_service.create_incident(incident)
+    return await incident_service.create_incident(db, incident)
 
 
 # ---------------- GET ALL INCIDENTS ----------------
@@ -49,7 +55,7 @@ def create_incident(incident: IncidentCreate):
     "",
     response_model=IncidentListResponse
 )
-def get_incidents(
+async def get_incidents(db: Database,
 
     severity: Severity | None = None,
 
@@ -76,7 +82,7 @@ def get_incidents(
     )
 ):
 
-    return incident_service.get_all_incidents(
+    return await incident_service.get_all_incidents(db,
         severity=severity,
         incident_status=incident_status,
         service_name=service_name,
@@ -91,9 +97,9 @@ def get_incidents(
     "/{incident_id}",
     response_model=IncidentResponse
 )
-def get_incident(incident_id: UUID):
+async def get_incident(db: Database, incident_id: UUID):
 
-    incident = incident_service.get_incident_by_id(
+    incident = await incident_service.get_incident_by_id(db,
         incident_id
     )
 
@@ -113,12 +119,12 @@ def get_incident(incident_id: UUID):
     "/{incident_id}",
     response_model=IncidentResponse
 )
-def update_incident(
+async def update_incident(db: Database,
     incident_id: UUID,
     incident_update: IncidentUpdate
 ):
 
-    updated_incident = incident_service.update_incident(
+    updated_incident = await incident_service.update_incident(db,
         incident_id,
         incident_update
     )
@@ -139,9 +145,9 @@ def update_incident(
     "/{incident_id}",
     status_code=status.HTTP_204_NO_CONTENT
 )
-def delete_incident(incident_id: UUID):
+async def delete_incident(db: Database, incident_id: UUID):
 
-    deleted = incident_service.delete_incident(
+    deleted = await incident_service.delete_incident(db,
         incident_id
     )
 
