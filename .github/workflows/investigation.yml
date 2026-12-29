@@ -29,3 +29,25 @@ jobs:
           docker exec demo python -c "import httpx; httpx.Client(transport=httpx.HTTPTransport(retries=8)).get('http://127.0.0.1:8501/_stcore/health').raise_for_status()"
           docker exec demo python -m investigation.diagnose
           docker exec demo python -m investigation.smoke
+          docker exec -i demo python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          ui = AppTest.from_file("investigation/dashboard.py", default_timeout=45).run()
+          def verify():
+              assert not ui.exception, ui.exception
+              assert not ui.error, ui.error
+          def click(label):
+              next(b for b in ui.button if b.label == label).click().run()
+              verify()
+          verify()
+          assert len(ui.metric) >= 4
+          ui.text_input[0].set_value("missing-trace").run()
+          verify()
+          assert not any(b.label == "Investigate trace" for b in ui.button)
+          ui.text_input[0].set_value("").run()
+          click("Investigate trace")
+          click("Confirm and save incident")
+          click("Resolve")
+          next(s for s in ui.selectbox if s.label == "Incident status").select("RESOLVED").run()
+          verify()
+          assert any("RESOLVED" in item.label for item in ui.expander)
+          PY

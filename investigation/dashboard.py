@@ -58,32 +58,82 @@ st.caption(
     else f"ShopFlow V2 • local replay • {run}"
 )
 df = pd.DataFrame(result["rows"])
+df["Request"] = df.index + 1
+df["alert"] = df.alert.astype(bool)
+errors = df.http_status.between(500, 599)
 a, b, c, d = st.columns(4)
-a.metric("Requests", f"{len(df):,}")
-b.metric("Flagged requests", result["alerts"])
-c.metric("Order p95", f"{df.order_ms.quantile(0.95):.0f} ms")
-d.metric("Server errors", int((df.http_status >= 500).sum()))
-traces, queue = st.tabs(["Trace investigation", "Incident queue"])
+a.metric("Requests", f"{len(df):,}", border=True)
+b.metric("Flagged", f"{df.alert.sum():,} · {df.alert.mean():.1%}", border=True)
+c.metric("Checkout p95", f"{df.order_ms.quantile(.95):,.0f} ms", border=True)
+d.metric("HTTP 5xx", f"{errors.sum():,}", border=True)
+overview, traces, queue = st.tabs(["Overview", "Trace investigation", "Incident queue"])
+with overview:
+    import altair as alt
+
+    left, right = st.columns([2, 1])
+    with left.container(border=True):
+        st.subheader("Latency by request")
+        st.caption("Completion order  /  milliseconds")
+        labels = {"order_ms": "Checkout", "inventory_ms": "Inventory", "payment_ms": "Payment"}
+        chart_df = df.rename(columns=labels)
+        trend = (
+            alt.Chart(chart_df[["Request", *labels.values()]])
+            .transform_fold(list(labels.values()), as_=["Service", "Latency"])
+            .mark_line(strokeWidth=2, point=len(df) <= 30)
+            .encode(
+                x=alt.X("Request:Q", scale=alt.Scale(zero=False)),
+                y=alt.Y("Latency:Q", title="ms"),
+                color=alt.Color("Service:N", scale=alt.Scale(
+                    domain=list(labels.values()), range=["#42DAC4", "#A89AFF", "#FFC379"]
+                ), legend=alt.Legend(orient="top", title=None)),
+                tooltip=["Request:Q", "Service:N", alt.Tooltip("Latency:Q", format=".1f")],
+            ).properties(height=240)
+        )
+        st.altair_chart(trend, width="stretch")
+    with right.container(border=True):
+        st.subheader("Service health")
+        st.caption("Median and tail latency across this run")
+        for col, name in labels.items():
+            values = df[col]
+            st.markdown(f"**{name}**")
+            st.caption(f"p50  {values.median():.1f} ms    ·    p95  {values.quantile(.95):.1f} ms")
+            st.progress(float(values.quantile(.95) / max(df[list(labels)].max().max(), 1)))
+        st.caption("Bars show p95 relative to the largest observed latency.")
+    with st.container(border=True):
+        st.subheader("Alert timeline")
+        st.caption("Each bar counts flagged requests in a consecutive group. HTTP errors take priority when both detectors fire.")
+        size = max(1, (len(df) + 49) // 50)
+        counts = pd.DataFrame({
+            "First request": (df.index // size) * size + 1,
+            "HTTP 5xx": errors.astype(int),
+            "Latency": (df.alert & ~errors).astype(int),
+        }).groupby("First request").sum().reset_index()
+        bars = alt.Chart(counts).transform_fold(["HTTP 5xx", "Latency"], as_=["Signal", "Alerts"]).mark_bar().encode(
+            x=alt.X("First request:O", title=f"First request in each group of {size}", axis=alt.Axis(labelAngle=0, labelOverlap=True)),
+            y=alt.Y("Alerts:Q", axis=alt.Axis(tickMinStep=1)),
+            color=alt.Color("Signal:N", scale=alt.Scale(domain=["HTTP 5xx", "Latency"], range=["#FF8295", "#FFC379"]), legend=alt.Legend(orient="top", title=None)),
+            tooltip=["First request:O", "Signal:N", "Alerts:Q"],
+        ).properties(height=130)
+        st.altair_chart(bars, width="stretch")
+    st.caption("Open Trace investigation to inspect a request and review the recommended checks.")
 with traces:
-    st.caption("Latency in milliseconds by request completion order")
-    st.line_chart(
-        df[["order_ms", "inventory_ms", "payment_ms"]],
-        color=["#5642C9", "#008375", "#D36523"],
-        height=220,
-    )
+    st.subheader("Request explorer")
+    search = st.text_input("Find a trace", placeholder="Paste a trace ID or prefix").strip()
     flagged = st.checkbox("Flagged only", value=True)
     subset = df[df.alert] if flagged else df
+    subset = subset[subset.trace_id.str.startswith(search)]
     if subset.empty:
         st.success(
-            "No alerts in this run. Uncheck Flagged only to inspect all requests."
+            "No matching requests. Clear the search or uncheck Flagged only."
         )
     else:
-        st.dataframe(subset, hide_index=True, height=190, width="stretch")
+        st.caption(f"{len(subset):,} matching requests")
+        st.dataframe(subset[["Request", "http_status", "order_ms", "inventory_ms", "payment_ms", "score", "trace_id"]], hide_index=True, height=190, width="stretch")
         idx = st.selectbox(
             "Inspect a request",
             list(subset.index),
             format_func=lambda i: (
-                f"{df.at[i, 'trace_id'][:12]}  •  HTTP {df.at[i, 'http_status']}  •  {df.at[i, 'order_ms']:.0f} ms"
+                f"#{i+1}  •  {df.at[i, 'trace_id'][:12]}  •  HTTP {df.at[i, 'http_status']}  •  {df.at[i, 'order_ms']:.0f} ms"
             ),
         )
         payload = {
@@ -103,7 +153,9 @@ with traces:
             st.subheader(report["reason"])
             st.caption("Hypothesis • " + report["generation"])
             st.write(" · ".join(report["evidence"]))
-            st.text(report["summary"])
+            with st.container(border=True):
+                st.markdown("**Investigation brief**")
+                st.text(report["summary"])
             with st.expander(
                 "Related resolved incidents", expanded=bool(report.get("similar"))
             ):
@@ -124,7 +176,11 @@ with traces:
                 saved = api("/review", payload)
                 st.success("Saved in incident queue • " + saved["id"])
 with queue:
-    tickets = api("/incidents?limit=100")
+    st.subheader("Incident history")
+    status = st.selectbox("Incident status", ["All", "OPEN", "RESOLVED"])
+    tickets = api("/incidents?limit=100" + ("" if status == "All" else "&status=" + status))
+    if not tickets["items"]:
+        st.info("No incidents in this view. Confirm a trace investigation to save an incident.")
     st.caption(f"{tickets['total']} incidents • most recent 100")
     for item in tickets["items"]:
         with st.expander(
