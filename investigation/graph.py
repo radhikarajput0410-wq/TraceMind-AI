@@ -7,6 +7,8 @@ import httpx
 from langgraph.graph import END, START, StateGraph
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+from investigation.assistant import draft
+
 BOOKS = {
     "PAY-503": (
         "payment failure upstream 503",
@@ -52,6 +54,9 @@ class State(TypedDict, total=False):
     runbook: dict
     summary: str
     generation: str
+    provider: str
+    history: list[dict]
+    similar: list[dict]
 
 
 def localize(state):
@@ -60,6 +65,7 @@ def localize(state):
     extra = t["order_ms"] - inv - pay
     proof = [
         f"Checkout HTTP {t['http_status']}",
+        f"Checkout total {t['order_ms']:.1f} ms",
         f"Inventory {inv:.1f} ms",
         f"Payment {pay:.1f} ms",
         f"Unattributed time {extra:.1f} ms",
@@ -113,19 +119,68 @@ def localize(state):
     return {"service": service, "reason": reason, "query": query, "evidence": proof}
 
 
+def related(state):
+    """Rank only local, resolved incidents. Never include ticket text in a prompt."""
+    cases = [x for x in state.get("history", []) if x["service"] == state["service"]]
+    if not cases:
+        return {"similar": []}
+    docs = [x["title"] + " " + x["description"] for x in cases]
+    query = state["reason"] + " " + state["query"]
+    scores = 0
+    for analyzer, bounds, weight in [("word", (1, 2), 0.7), ("char_wb", (3, 5), 0.3)]:
+        matrix = TfidfVectorizer(analyzer=analyzer, ngram_range=bounds).fit_transform(
+            docs + [query]
+        )
+        scores += weight * (matrix[:-1] @ matrix[-1].T).toarray().ravel()
+    return {
+        "similar": [
+            {
+                "id": cases[i]["id"],
+                "title": cases[i]["title"],
+                "similarity": round(float(scores[i]), 3),
+            }
+            for i in scores.argsort()[::-1][:3]
+            if scores[i] >= 0.12
+        ]
+    }
+
+
 def explain(state):
     fallback = {
         "summary": state["reason"] + ". " + state["runbook"]["action"],
         "generation": "Evidence template",
     }
     model = os.getenv("TRACEMIND_OLLAMA_MODEL")
-    if not model:
+    provider = state.get("provider", "local")
+    if provider == "off" or (provider == "local" and not model):
         return fallback
     prompt = (
-        "Summarize in two short sentences. Use only supplied evidence. "
-        "Describe the hypothesis as tentative. Do not suggest actions beyond this runbook. "
-        + str([state["reason"], state["evidence"], state["runbook"]])
+        "Write two short sentences. First describe the observed symptom only. "
+        "Do not repeat numbers or timings. They appear separately in the UI. "
+        "Second, suggest only checks from the runbook as next steps. "
+        "Never present checks as observed facts or possible causes. "
+        "The underlying cause is unconfirmed. "
+        f"Observation: {state['reason']}. Measurements: {state['evidence']}. "
+        f"Recommended checks: {state['runbook']['action']}"
     )
+    if provider != "local":
+        try:
+            return {
+                "summary": draft(provider, prompt),
+                "generation": f"{provider} draft",
+            }
+        except (
+            KeyError,
+            IndexError,
+            AttributeError,
+            ValueError,
+            TypeError,
+            httpx.HTTPError,
+        ):
+            return {
+                **fallback,
+                "generation": f"{provider} unavailable • evidence template",
+            }
     try:
         with httpx.Client(trust_env=False, timeout=25) as client:
             answer = client.post(
@@ -148,9 +203,11 @@ def explain(state):
 builder = StateGraph(State)
 builder.add_node("localize", localize)
 builder.add_node("retrieve", lambda s: {"runbook": retrieve(s["query"])})
+builder.add_node("history_search", related)
 builder.add_node("explain", explain)
 builder.add_edge(START, "localize")
 builder.add_edge("localize", "retrieve")
-builder.add_edge("retrieve", "explain")
+builder.add_edge("localize", "history_search")
+builder.add_edge(["retrieve", "history_search"], "explain")
 builder.add_edge("explain", END)
 graph = builder.compile()

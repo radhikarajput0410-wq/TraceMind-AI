@@ -126,3 +126,92 @@ def test_ollama_unavailable(client, monkeypatch):
     result = api.graph.invoke({"trace": api.demo().iloc[7].to_dict()})
     assert "unavailable" in result["generation"]
     assert result["runbook"]["id"] == "PAY-503"
+
+
+def test_related_incidents(client):
+    rows = json.loads(api.demo().to_json(orient="records", date_format="iso"))
+    key = client.post("/api/v1/review", json=rows[4]).json()["id"]
+    assert client.post("/api/v1/investigate", json=rows[5]).json()["similar"] == []
+    client.patch("/api/v1/incidents/" + key, json={"status": "RESOLVED"})
+    result = client.post("/api/v1/investigate", json=rows[5]).json()
+    assert result["similar"][0]["id"] == key
+    assert "history" not in result
+    assert not client.post("/api/v1/investigate", json=rows[4]).json()["similar"]
+
+
+@pytest.mark.parametrize("provider", ["gemini", "groq"])
+def test_optional_draft(client, monkeypatch, provider):
+    import httpx
+    from pydantic import SecretStr
+
+    from investigation.assistant import ENDPOINTS, settings
+
+    row = json.loads(api.demo().to_json(orient="records", date_format="iso"))[7]
+    monkeypatch.setenv("TRACEMIND_" + provider.upper() + "_MODEL", "example-model")
+    monkeypatch.setattr(settings, provider.upper() + "_API_KEY", SecretStr("mock"))
+    sent = []
+
+    def mock_post(self, url, **kwargs):
+        sent.append(url)
+        assert row["trace_id"] not in str(kwargs["json"])
+        assert "295.0 ms" in str(kwargs["json"])
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"choices": [{"message": {"content": "Review upstream."}}]},
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", mock_post)
+    result = client.request(
+        "POST", "/api/v1/investigate?provider=" + provider, json=row
+    ).json()
+    assert result["summary"] == "Review upstream."
+    client.request("POST", "/api/v1/review", json=row)
+    assert sent == [ENDPOINTS[provider]]
+
+
+def test_diagnostics(client, capsys):
+    from investigation.diagnose import check
+
+    client.base_url = "http://testserver/api/v1/"
+    check(client)
+    assert "PASS" in capsys.readouterr().out
+
+
+def test_inventory_timing_attribution(client):
+    row = json.loads(api.demo().to_json(orient="records", date_format="iso"))[4]
+    row.update(order_ms=307.1, inventory_ms=222.0, payment_ms=69.4)
+    report = client.post("/api/v1/investigate", json=row).raise_for_status().json()
+    assert report["runbook"]["id"] == "INV-SLOW"
+    assert report["service"] == "inventory"
+    assert {
+        "Checkout total 307.1 ms",
+        "Inventory 222.0 ms",
+        "Payment 69.4 ms",
+        "Unattributed time 15.7 ms",
+    }.issubset(report["evidence"])
+
+
+def test_dashboard_port_fallback(monkeypatch):
+    import socket
+    from investigation.start import dashboard_port
+
+    def busy_first(self, address):
+        if address[1] == 8501:
+            raise OSError("busy")
+
+    monkeypatch.setattr(socket.socket, "bind", busy_first)
+    assert dashboard_port("127.0.0.1") == 8502
+    with pytest.raises(SystemExit):
+        dashboard_port("0.0.0.0")
+
+
+def test_timeline_counts():
+    from investigation.timeline import timeline
+
+    html = timeline([True] * 4 + [False] * 8, [503] + [200] * 11)
+    assert "HTTP 5xx (1)" in html and "Latency (3)" in html
+    assert html.count("height:112.0px") == 4
+    assert "No alerts" in timeline([False], [200])
+    grouped = timeline([True] * 101, [200] * 100 + [503])
+    assert "Request 100–101 · HTTP 5xx 1 · Latency 1" in grouped

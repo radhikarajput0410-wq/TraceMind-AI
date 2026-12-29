@@ -9,3 +9,6 @@
 !investigation/
 !investigation/*.py
 !investigation/requirements.txt
+
+!.streamlit/
+!.streamlit/config.toml

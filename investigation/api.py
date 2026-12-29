@@ -2,11 +2,13 @@ import json
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +18,7 @@ from backend.app.core.enums import IncidentSource, Severity
 from backend.app.db.base import Base
 from backend.app.db.session import lifespan
 from backend.app.models.incident import Incident
+from investigation.assistant import configured
 from investigation.detection import MODEL, RUNS, read_run, score
 from investigation.graph import graph
 
@@ -38,7 +41,9 @@ app = FastAPI(
     title="TraceMind investigation",
     lifespan=lifespan if os.getenv("TRACEMIND_POSTGRES") == "1" else local_db,
 )
-app.include_router(router, prefix="/api/v1")
+PUBLIC = os.getenv("TRACEMIND_PUBLIC_DEMO") == "1"
+if not PUBLIC:
+    app.include_router(router, prefix="/api/v1")
 
 
 class Measurement(BaseModel):
@@ -122,6 +127,8 @@ def analyze(frame):
 
 @app.get("/api/v1/runs")
 def runs():
+    if PUBLIC:
+        return {"public_demo": True, "runs": ["example"], "providers": [], "model_present": MODEL.is_file()}
     folders = sorted(
         (f for f in RUNS.glob("*/complete.json") if len(f.parent.name) == 10),
         key=lambda f: f.stat().st_mtime,
@@ -130,6 +137,7 @@ def runs():
     return {
         "runs": ["example"] + [f.parent.name for f in folders],
         "model_present": MODEL.is_file(),
+        "providers": list(configured()),
     }
 
 
@@ -137,7 +145,7 @@ def runs():
 def replay(run_id: str):
     if run_id == "example":
         return analyze(demo())
-    if len(run_id) != 10 or any(c not in "0123456789abcdef" for c in run_id):
+    if PUBLIC or len(run_id) != 10 or any(c not in "0123456789abcdef" for c in run_id):
         raise HTTPException(404, "Unknown run")
     folder = RUNS / run_id
     if not (folder / "complete.json").is_file():
@@ -160,15 +168,58 @@ def detect(batch: Batch):
 
 
 @app.post("/api/v1/investigate")
-def investigate(trace: Measurement):
-    return graph.invoke({"trace": trace.model_dump(mode="json")})
+async def investigate(
+    trace: Measurement,
+    db: Database,
+    provider: Literal["local", "groq", "gemini"] = "local",
+):
+    if PUBLIC:
+        if provider != "local":
+            raise HTTPException(403, "Hosted drafts disabled")
+        report = await run_in_threadpool(
+            graph.invoke, {"trace": trace.model_dump(mode="json"), "provider": "off", "history": []}
+        )
+        report.pop("history", None)
+        report["provider"] = "local"
+        return report
+    key = uuid5(NAMESPACE_URL, "tracemind/review/" + str(trace.trace_id))
+    query = (
+        select(Incident)
+        .where(Incident.status == "RESOLVED", Incident.id != key)
+        .order_by(Incident.updated_at.desc())
+        .limit(100)
+    )
+    history = [
+        {
+            "title": r.title,
+            "description": r.description,
+            "service": r.service_name,
+            "id": str(r.id),
+        }
+        for r in (await db.scalars(query)).all()
+    ]
+    await db.rollback()
+    report = await run_in_threadpool(
+        graph.invoke,
+        {
+            "trace": trace.model_dump(mode="json"),
+            "provider": provider,
+            "history": history,
+        },
+    )
+    report.pop("history", None)
+    return report
 
 
 @app.post("/api/v1/review")
 async def review(trace: Measurement, db: Database):
+    if PUBLIC:
+        raise HTTPException(403, "Read-only demo")
     # Human selects a trace. Retries must not create duplicate tickets.
     key = uuid5(NAMESPACE_URL, "tracemind/review/" + str(trace.trace_id))
-    report = await run_in_threadpool(investigate, trace)
+    report = await run_in_threadpool(
+        graph.invoke, {"trace": trace.model_dump(mode="json"), "provider": "off"}
+    )
     row = Incident(
         id=key,
         title=report["reason"],

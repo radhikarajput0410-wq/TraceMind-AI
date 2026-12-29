@@ -4,6 +4,8 @@ import httpx
 import pandas as pd
 import streamlit as st
 
+from investigation.timeline import timeline
+
 st.set_page_config(page_title="TraceMind • Operations", page_icon="🔎", layout="wide")
 BASE = "http://127.0.0.1:8010/api/v1"
 
@@ -29,6 +31,18 @@ def api(path, payload=None, method=None):
 st.sidebar.title("TraceMind")
 st.sidebar.caption("SHOPFLOW  /  OPERATIONS")
 available = api("/runs")
+public = available.get("public_demo", False)
+if public:
+    st.sidebar.info("Read-only demo · sample traces and local explanations only")
+provider = st.sidebar.selectbox(
+    "Explanation", ["local", *available.get("providers", [])]
+)
+if provider != "local":
+    st.sidebar.info(
+        "Investigate sends timings, status codes, hypothesis and a runbook to "
+        + provider
+        + ". No trace IDs or history."
+    )
 run = st.sidebar.selectbox("Checkout run", available["runs"])
 if st.sidebar.button("Refresh measurements"):
     st.session_state.pop("cache", None)
@@ -41,40 +55,79 @@ if result["threshold"] is None:
     st.sidebar.warning("No trained bundle found. Showing rule-based alerts.")
 else:
     st.sidebar.caption(f"Alert threshold {result['threshold']:.2f} or HTTP 5xx")
-st.sidebar.markdown("[API reference](http://127.0.0.1:8010/docs)")
+if not public:
+    st.sidebar.markdown("[API reference](http://127.0.0.1:8010/docs)")
 st.title("Checkout reliability")
+st.caption(f"{result['mode']}  ·  {provider} explanations")
 st.caption(
     "Illustrative sample • simulated traces"
     if run == "example"
     else f"ShopFlow V2 • local replay • {run}"
 )
 df = pd.DataFrame(result["rows"])
+df["Request"] = df.index + 1
+df["alert"] = df.alert.astype(bool)
+errors = df.http_status.between(500, 599)
 a, b, c, d = st.columns(4)
-a.metric("Requests", f"{len(df):,}")
-b.metric("Flagged requests", result["alerts"])
-c.metric("Order p95", f"{df.order_ms.quantile(0.95):.0f} ms")
-d.metric("Server errors", int((df.http_status >= 500).sum()))
-traces, queue = st.tabs(["Trace investigation", "Incident queue"])
+a.metric("Requests", f"{len(df):,}", border=True)
+b.metric("Flagged", f"{df.alert.sum():,} · {df.alert.mean():.1%}", border=True)
+c.metric("Checkout p95", f"{df.order_ms.quantile(.95):,.0f} ms", border=True)
+d.metric("HTTP 5xx", f"{errors.sum():,}", border=True)
+overview, traces, queue = st.tabs(["Overview", "Trace investigation", "Incident queue"])
+with overview:
+    import altair as alt
+
+    left, right = st.columns([2, 1])
+    with left.container(border=True):
+        st.subheader("Latency by request")
+        st.caption("Completion order  /  milliseconds")
+        labels = {"order_ms": "Checkout", "inventory_ms": "Inventory", "payment_ms": "Payment"}
+        chart_df = df.rename(columns=labels)
+        trend = (
+            alt.Chart(chart_df[["Request", *labels.values()]])
+            .transform_fold(list(labels.values()), as_=["Service", "Latency"])
+            .mark_line(strokeWidth=2, point=len(df) <= 30)
+            .encode(
+                x=alt.X("Request:Q", scale=alt.Scale(zero=False), axis=alt.Axis(tickMinStep=1, format="d", labelOverlap=True)),
+                y=alt.Y("Latency:Q", title="ms"),
+                color=alt.Color("Service:N", scale=alt.Scale(
+                    domain=list(labels.values()), range=["#42DAC4", "#A89AFF", "#FFC379"]
+                ), legend=alt.Legend(orient="top", title=None)),
+                tooltip=["Request:Q", "Service:N", alt.Tooltip("Latency:Q", format=".1f")],
+            ).properties(height=265)
+        )
+        st.altair_chart(trend, width="stretch")
+    with right.container(border=True):
+        st.subheader("Service latency")
+        st.caption("p50 and p95 in milliseconds")
+        for col, name in labels.items():
+            values = df[col]
+            st.markdown(f"**{name}**  ·  p50 {values.median():.1f}  /  p95 {values.quantile(.95):.1f}")
+            st.progress(float(values.quantile(.95) / max(df[list(labels)].max().max(), 1)))
+        st.caption("Bars show p95 relative to the largest observed latency.")
+    with st.container(border=True):
+        st.subheader("Alert timeline")
+        st.caption("Each bar counts flagged requests in a consecutive group. HTTP errors take priority when both detectors fire.")
+        st.html(timeline(df.alert.tolist(), df.http_status.tolist()))
+    st.caption("Open Trace investigation to inspect a request and review the recommended checks.")
 with traces:
-    st.caption("Latency in milliseconds by request completion order")
-    st.line_chart(
-        df[["order_ms", "inventory_ms", "payment_ms"]],
-        color=["#5642C9", "#008375", "#D36523"],
-        height=220,
-    )
+    st.subheader("Request explorer")
+    search = st.text_input("Find a trace", placeholder="Paste a trace ID or prefix").strip()
     flagged = st.checkbox("Flagged only", value=True)
     subset = df[df.alert] if flagged else df
+    subset = subset[subset.trace_id.str.startswith(search)]
     if subset.empty:
         st.success(
-            "No alerts in this run. Uncheck Flagged only to inspect all requests."
+            "No matching requests. Clear the search or uncheck Flagged only."
         )
     else:
-        st.dataframe(subset, hide_index=True, height=190, width="stretch")
+        st.caption(f"{len(subset):,} matching requests")
+        st.dataframe(subset[["Request", "http_status", "order_ms", "inventory_ms", "payment_ms", "score", "trace_id"]], hide_index=True, height=190, width="stretch")
         idx = st.selectbox(
             "Inspect a request",
             list(subset.index),
             format_func=lambda i: (
-                f"{df.at[i, 'trace_id'][:12]}  •  HTTP {df.at[i, 'http_status']}  •  {df.at[i, 'order_ms']:.0f} ms"
+                f"#{i+1}  •  {df.at[i, 'trace_id'][:12]}  •  HTTP {df.at[i, 'http_status']}  •  {df.at[i, 'order_ms']:.0f} ms"
             ),
         )
         payload = {
@@ -82,24 +135,49 @@ with traces:
         }
         if st.button("Investigate trace", type="primary"):
             with st.spinner("Checking spans and searching runbooks…"):
-                st.session_state.report = api("/investigate", payload)
+                st.session_state.report = api(
+                    "/investigate?provider=" + provider, payload
+                )
         report = st.session_state.get("report")
-        if report and report["trace"]["trace_id"] == payload["trace_id"]:
+        if (
+            report
+            and report.get("provider", "local") == provider
+            and report["trace"]["trace_id"] == payload["trace_id"]
+        ):
             st.subheader(report["reason"])
             st.caption("Hypothesis • " + report["generation"])
             st.write(" · ".join(report["evidence"]))
-            st.info(report["summary"])
+            with st.container(border=True):
+                st.markdown("**Investigation brief**")
+                st.text(report["summary"])
+            with st.expander(
+                "Related resolved incidents", expanded=bool(report.get("similar"))
+            ):
+                if not report.get("similar"):
+                    st.caption(
+                        "No close same-service matches among the latest 100 resolved incidents."
+                    )
+                for match in report.get("similar", []):
+                    st.text(f"{match['title']} • similarity {match['similarity']:.2f}")
+                    st.caption(match["id"])
             st.write(
                 "Runbook", report["runbook"]["id"], "—", report["runbook"]["action"]
             )
             st.download_button(
                 "Download evidence", json.dumps(report, indent=2), "trace-report.json"
             )
-            if st.button("Confirm and save incident"):
+            if not public and st.button("Confirm and save incident"):
                 saved = api("/review", payload)
                 st.success("Saved in incident queue • " + saved["id"])
 with queue:
-    tickets = api("/incidents?limit=100")
+    if public:
+        st.info("Incident history is private. Run TraceMind locally to save and resolve incidents.")
+        st.stop()
+    st.subheader("Incident history")
+    status = st.selectbox("Incident status", ["All", "OPEN", "RESOLVED"])
+    tickets = api("/incidents?limit=100" + ("" if status == "All" else "&status=" + status))
+    if not tickets["items"]:
+        st.info("No incidents in this view. Confirm a trace investigation to save an incident.")
     st.caption(f"{tickets['total']} incidents • most recent 100")
     for item in tickets["items"]:
         with st.expander(
