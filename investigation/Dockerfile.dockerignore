@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/requirements.txt
+!backend/app/
+!backend/app/**/*.py
+!shopflow/
+!shopflow/requirements.txt
+!shopflow/*.py
+!investigation/
+!investigation/*.py
+!investigation/requirements.txt
