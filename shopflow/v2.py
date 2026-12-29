@@ -68,8 +68,12 @@ async def run(out, cycles, seed, port, concurrency):
             phase, label, body = case
             trace = str(uuid4())
             response = await client.post(url + "/checkout", json=dict(body, trace_id=trace))
-            if response.status_code != (503 if body["payment_error"] else 200):
-                raise RuntimeError(f"Unexpected checkout status for {trace}")
+            expected = 503 if body["payment_error"] else 200
+            if response.status_code != expected:
+                raise RuntimeError(
+                    f"Checkout {trace} phase={phase} expected={expected} "
+                    f"actual={response.status_code} response={response.text[:500]}"
+                )
             event = response.json()
             if event["trace_id"] != trace:
                 raise ValueError("Mismatched trace")

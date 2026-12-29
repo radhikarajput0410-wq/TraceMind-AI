@@ -31,7 +31,7 @@ class Request(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app):
-    async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
         app.state.client = client
         yield
 
@@ -54,6 +54,7 @@ async def process(item: Request):
     start = perf_counter()
     code = 200
     spans = {}
+    failure = None
     if ROLE == "order":
         for name, port in [("inventory", PORT + 1), ("payment", PORT + 2)]:
             try:
@@ -62,7 +63,8 @@ async def process(item: Request):
                 )
                 code = result.status_code
                 spans[name] = result.json()["elapsed_ms"]
-            except httpx.RequestError:
+            except httpx.RequestError as exc:
+                failure = {"downstream": name, "error": type(exc).__name__}
                 code = 502
             if code != 200:
                 break
@@ -79,5 +81,7 @@ async def process(item: Request):
     event = dict(timestamp=datetime.now(timezone.utc).isoformat(),
                  trace_id=str(item.trace_id), service=ROLE, status=code,
                  elapsed_ms=round(elapsed * 1000, 3), spans=spans)
+    if failure:
+        event["failure"] = failure
     print(json.dumps(event), flush=True)
     return JSONResponse(event, status_code=code)

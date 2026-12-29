@@ -37,13 +37,13 @@ async def experiment(out, runs, seed, port, *, workload=None):
             proc = subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", "shopflow.service:app",
                  "--host", "127.0.0.1", "--port", str(port+i),
-                 "--no-access-log", "--log-level", "warning"],
+                 "--timeout-keep-alive", "30", "--no-access-log", "--log-level", "warning"],
                 stdout=log, env=dict(os.environ, SHOP_ROLE=role, SHOP_PORT=str(port), SHOP_RUN=run)
             )
             stack.callback(stop, proc)
             procs.append(proc)
 
-        async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
             for url, proc in zip(urls, procs):
                 for _ in range(200):
                     if proc.poll() is not None:
