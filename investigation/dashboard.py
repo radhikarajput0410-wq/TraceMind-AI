@@ -29,6 +29,9 @@ def api(path, payload=None, method=None):
 st.sidebar.title("TraceMind")
 st.sidebar.caption("SHOPFLOW  /  OPERATIONS")
 available = api("/runs")
+public = available.get("public_demo", False)
+if public:
+    st.sidebar.info("Read-only demo · sample traces and local explanations only")
 provider = st.sidebar.selectbox(
     "Explanation", ["local", *available.get("providers", [])]
 )
@@ -52,6 +55,7 @@ else:
     st.sidebar.caption(f"Alert threshold {result['threshold']:.2f} or HTTP 5xx")
 st.sidebar.markdown("[API reference](http://127.0.0.1:8010/docs)")
 st.title("Checkout reliability")
+st.caption(f"{result['mode']}  ·  {provider} explanations")
 st.caption(
     "Illustrative sample • simulated traces"
     if run == "example"
@@ -81,22 +85,21 @@ with overview:
             .transform_fold(list(labels.values()), as_=["Service", "Latency"])
             .mark_line(strokeWidth=2, point=len(df) <= 30)
             .encode(
-                x=alt.X("Request:Q", scale=alt.Scale(zero=False)),
+                x=alt.X("Request:Q", scale=alt.Scale(zero=False), axis=alt.Axis(tickMinStep=1, format="d", labelOverlap=True)),
                 y=alt.Y("Latency:Q", title="ms"),
                 color=alt.Color("Service:N", scale=alt.Scale(
                     domain=list(labels.values()), range=["#42DAC4", "#A89AFF", "#FFC379"]
                 ), legend=alt.Legend(orient="top", title=None)),
                 tooltip=["Request:Q", "Service:N", alt.Tooltip("Latency:Q", format=".1f")],
-            ).properties(height=240)
+            ).properties(height=265)
         )
         st.altair_chart(trend, width="stretch")
     with right.container(border=True):
-        st.subheader("Service health")
-        st.caption("Median and tail latency across this run")
+        st.subheader("Service latency")
+        st.caption("p50 and p95 in milliseconds")
         for col, name in labels.items():
             values = df[col]
-            st.markdown(f"**{name}**")
-            st.caption(f"p50  {values.median():.1f} ms    ·    p95  {values.quantile(.95):.1f} ms")
+            st.markdown(f"**{name}**  ·  p50 {values.median():.1f}  /  p95 {values.quantile(.95):.1f}")
             st.progress(float(values.quantile(.95) / max(df[list(labels)].max().max(), 1)))
         st.caption("Bars show p95 relative to the largest observed latency.")
     with st.container(border=True):
@@ -172,10 +175,13 @@ with traces:
             st.download_button(
                 "Download evidence", json.dumps(report, indent=2), "trace-report.json"
             )
-            if st.button("Confirm and save incident"):
+            if not public and st.button("Confirm and save incident"):
                 saved = api("/review", payload)
                 st.success("Saved in incident queue • " + saved["id"])
 with queue:
+    if public:
+        st.info("Incident history is private. Run TraceMind locally to save and resolve incidents.")
+        st.stop()
     st.subheader("Incident history")
     status = st.selectbox("Incident status", ["All", "OPEN", "RESOLVED"])
     tickets = api("/incidents?limit=100" + ("" if status == "All" else "&status=" + status))

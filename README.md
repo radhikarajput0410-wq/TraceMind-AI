@@ -98,3 +98,13 @@ Hosted generation sends the service hypothesis, timing and HTTP evidence and run
 ### Isolated workflow check
 
 Run `python -m investigation.smoke` from the project root. It loads the configured detector or demo rules and runs an in-process FastAPI checkout investigation, duplicate review and resolution against disposable in-memory SQLite. No running server is required. The container CI job also checks the launched dashboard and API with demo rules.
+
+### Read-only portfolio demo
+
+For a hosted preview, build the existing Docker image from the repository root with investigation/Dockerfile. Set `TRACEMIND_PUBLIC_DEMO=1` before startup. Expose only port 8501. Leave API keys, databases, runs and model files out of the image. The stock image uses demo rules on 12 simulated requests. Visitors can explore the sample, investigate a trace and download evidence. Hosted AI, ticket writes and incident history are disabled. Local development keeps the full workflow.
+
+Preview the restricted mode locally after building the image and stopping the desktop dashboard.
+
+```sh
+docker run --rm -e TRACEMIND_PUBLIC_DEMO=1 -p 127.0.0.1:8501:8501 tracemind-local
+```

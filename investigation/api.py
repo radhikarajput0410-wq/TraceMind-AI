@@ -41,7 +41,9 @@ app = FastAPI(
     title="TraceMind investigation",
     lifespan=lifespan if os.getenv("TRACEMIND_POSTGRES") == "1" else local_db,
 )
-app.include_router(router, prefix="/api/v1")
+PUBLIC = os.getenv("TRACEMIND_PUBLIC_DEMO") == "1"
+if not PUBLIC:
+    app.include_router(router, prefix="/api/v1")
 
 
 class Measurement(BaseModel):
@@ -125,6 +127,8 @@ def analyze(frame):
 
 @app.get("/api/v1/runs")
 def runs():
+    if PUBLIC:
+        return {"public_demo": True, "runs": ["example"], "providers": [], "model_present": MODEL.is_file()}
     folders = sorted(
         (f for f in RUNS.glob("*/complete.json") if len(f.parent.name) == 10),
         key=lambda f: f.stat().st_mtime,
@@ -141,7 +145,7 @@ def runs():
 def replay(run_id: str):
     if run_id == "example":
         return analyze(demo())
-    if len(run_id) != 10 or any(c not in "0123456789abcdef" for c in run_id):
+    if PUBLIC or len(run_id) != 10 or any(c not in "0123456789abcdef" for c in run_id):
         raise HTTPException(404, "Unknown run")
     folder = RUNS / run_id
     if not (folder / "complete.json").is_file():
@@ -169,6 +173,15 @@ async def investigate(
     db: Database,
     provider: Literal["local", "groq", "gemini"] = "local",
 ):
+    if PUBLIC:
+        if provider != "local":
+            raise HTTPException(403, "Hosted drafts disabled")
+        report = await run_in_threadpool(
+            graph.invoke, {"trace": trace.model_dump(mode="json"), "provider": "off", "history": []}
+        )
+        report.pop("history", None)
+        report["provider"] = "local"
+        return report
     key = uuid5(NAMESPACE_URL, "tracemind/review/" + str(trace.trace_id))
     query = (
         select(Incident)
@@ -200,6 +213,8 @@ async def investigate(
 
 @app.post("/api/v1/review")
 async def review(trace: Measurement, db: Database):
+    if PUBLIC:
+        raise HTTPException(403, "Read-only demo")
     # Human selects a trace. Retries must not create duplicate tickets.
     key = uuid5(NAMESPACE_URL, "tracemind/review/" + str(trace.trace_id))
     report = await run_in_threadpool(
