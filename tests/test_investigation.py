@@ -1,0 +1,128 @@
+import json
+from uuid import uuid4
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from investigation import api
+from investigation.detection import score, validate
+from investigation.experiment import evaluate, train
+from investigation.graph import retrieve
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRACEMIND_DEMO_DB", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.delenv("TRACEMIND_OLLAMA_MODEL", raising=False)
+    monkeypatch.setattr(api, "MODEL", tmp_path / "absent.joblib")
+    monkeypatch.setattr(api.app.router, "lifespan_context", api.local_db)
+    with TestClient(api.app) as session:
+        yield session
+
+
+def test_review(client):
+    data = client.get("/api/v1/runs/example").json()
+    assert data["alerts"] == 5
+    assert data["threshold"] is None
+    trace = data["rows"][7]
+    trace.pop("alert")
+    trace.pop("score")
+    result = client.post("/api/v1/investigate", json=trace).json()
+    assert result["runbook"]["id"] == "PAY-503"
+    assert client.get("/api/v1/incidents").json()["total"] == 0
+    for _ in range(2):
+        key = client.post("/api/v1/review", json=trace).json()["id"]
+    assert client.get("/api/v1/incidents").json()["total"] == 1
+    link = "/api/v1/incidents/" + key
+    assert (
+        client.patch(link, json={"status": "RESOLVED"}).json()["status"] == "RESOLVED"
+    )
+    assert client.get(link).json()["status"] == "RESOLVED"
+    del trace["payment_status"]
+    assert (
+        client.post("/api/v1/investigate", json=trace).json()["runbook"]["id"]
+        == "UNKNOWN"
+    )
+
+
+def test_detect(client):
+    rows = json.loads(api.demo().to_json(orient="records", date_format="iso"))
+    assert client.post("/api/v1/detect", json={"rows": rows}).json()["alerts"] == 5
+    assert client.post("/api/v1/detect", json={"rows": rows + rows}).status_code == 422
+    rows[0]["scenario"] = "normal"
+    assert client.post("/api/v1/detect", json={"rows": rows}).status_code == 422
+    assert client.get("/api/v1/runs/bad").status_code == 404
+
+
+def test_history():
+    df = api.demo()
+    before = validate(df)
+    df.loc[6, "payment_ms"] = 900
+    after = validate(df)
+    pd.testing.assert_frame_equal(before.iloc[:6], after.iloc[:6])
+    assert before.payment_ms_mean_10[6] == after.payment_ms_mean_10[6]
+
+
+def test_training(tmp_path):
+    path = tmp_path / "local.joblib"
+    for name in ["train", "test"]:
+        folder = tmp_path / name
+        folder.mkdir()
+        df = api.demo()
+        df["trace_id"] = [str(uuid4()) for _ in range(len(df))]
+        df.to_csv(folder / "features.csv", index=False)
+        df["is_anomaly"] = (df.order_ms > 180).astype(int)
+        df[["trace_id", "is_anomaly"]].to_csv(folder / "labels.csv", index=False)
+        (folder / "complete.json").write_text(json.dumps({"rows": len(df)}))
+    train(tmp_path / "train", path)
+    with pytest.raises(ValueError):
+        evaluate(tmp_path / "train", path)
+    metrics, params = evaluate(tmp_path / "test", path)
+    assert params["threshold"] == 0.54
+    assert metrics["tp"] >= 1
+    assert score(api.demo(), path)[0].alert.iloc[7]
+
+
+@pytest.mark.parametrize(
+    "symptoms,key",
+    [
+        ("inventory slow", "INV-SLOW"),
+        ("payment latency slow", "PAY-SLOW"),
+        ("payment failure 503", "PAY-503"),
+        ("unknown", "UNKNOWN"),
+        ("order overhead", "ORDER"),
+        ("inventory payment simultaneous", "BOTH"),
+    ],
+)
+def test_runbooks(symptoms, key):
+    assert retrieve(symptoms)["id"] == key
+
+
+def test_replay(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "RUNS", tmp_path)
+    folder = tmp_path / "ab12121212"
+    folder.mkdir()
+    frame = api.demo().drop(columns="payment_status")
+    frame.to_csv(folder / "features.csv", index=False)
+    (folder / "complete.json").write_text('{"rows":12}')
+    (folder / "payment.jsonl").write_text(
+        json.dumps({"trace_id": frame.trace_id[7], "status": 503})
+    )
+    # A replay requires no labels, even when the run was used to evaluate a model.
+    result = client.get("/api/v1/runs/ab12121212").json()
+    assert result["rows"][7]["payment_status"] == 503
+    assert result["rows"][0]["payment_status"] is None
+
+
+def test_ollama_unavailable(client, monkeypatch):
+    import httpx
+
+    def fail(*args, **kwargs):
+        raise httpx.ConnectError("Offline")
+
+    monkeypatch.setenv("TRACEMIND_OLLAMA_MODEL", "test")
+    monkeypatch.setattr(httpx.Client, "post", fail)
+    result = api.graph.invoke({"trace": api.demo().iloc[7].to_dict()})
+    assert "unavailable" in result["generation"]
+    assert result["runbook"]["id"] == "PAY-503"

@@ -1,36 +1,84 @@
 # TraceMind AI
 
-An AI-powered incident investigation and root cause
-analysis platform designed to detect anomalies,
-investigate production incidents, and generate
-evidence-backed resolution recommendations.
+Investigate a slow checkout from a single trace. Replay a local ShopFlow workload, inspect service timings, find a troubleshooting procedure, and save an incident for human review. No API key or cloud subscription is needed for the default workflow.
 
-## Project Status
+## Quick start on Windows
 
-Under Development
+From the repository root in Anaconda Prompt, use the environment where you trained the model.
 
-## Planned Features
+```bat
+conda activate tracemind
+start_tracemind.cmd
+```
 
-- Automated anomaly detection
-- Agentic root cause analysis
-- MCP-based tool integration
-- Retrieval-Augmented Generation
-- Distributed tracing
-- Human-in-the-loop workflows
-- Incident management
-- AI evaluation and observability
+On a fresh machine with Python 3.11 use a virtual environment, then run these commands from the root.
 
-## Planned Technology Stack
+```sh
+python -m pip install -r investigation/requirements.txt
+python -m investigation.start
+```
 
-- Python
-- FastAPI
-- PostgreSQL
-- Redis
-- LangChain
-- LangGraph
-- MCP
-- Qdrant
-- Scikit-learn
-- Docker
-- Prometheus
-- Grafana
+Open [the dashboard](http://127.0.0.1:8501) and [API docs](http://127.0.0.1:8010/docs). Stop both with Ctrl+C. Keep the app on localhost. It has no login or tenant isolation.
+
+### 90-second demo
+
+1. Choose **example** and select the HTTP 503 checkout. With demo rules there are 5 alerts among 12 requests.
+2. Select **Investigate trace**. The order took 348 ms, including a 295 ms payment span. The payment event confirms HTTP 503. Without downstream evidence the same checkout error is marked unconfirmed.
+3. Inspect the PAY-503 runbook and download the evidence JSON. A plausible location of failure is a hypothesis, not proof of an underlying infrastructure cause.
+4. Select **Confirm and save incident**. Confirming twice creates one ticket per trace. Open **Incident queue**, inspect the saved evidence and select **Resolve**.
+5. Choose a completed ShopFlow run from the sidebar. Each run uses measured latencies with simulated faults. Replay reads features and payment logs without opening labels.
+
+## Model and data
+
+The sidebar identifies the active detector. A trusted local bundle at
+`ml_engine/artifacts/anomaly_detector_v2.joblib` enables the trained classifier. When absent, explicit demo rules flag inventory over 125 ms, payment over 140 ms, order over 265 ms or HTTP 5xx. Missing or incompatible model versions should be investigated before reporting ML results. Never load untrusted joblib files.
+
+The original notebook bundle used scikit-learn 1.9.1. Keep its original environment. If you cannot use that environment, run the following command to generate two new local workloads, train a separate candidate and evaluate it on the second run.
+
+```sh
+python -m investigation.bootstrap
+```
+
+The command prints the candidate path, evaluation run ID and Windows commands to select the model. On Linux set TRACEMIND_MODEL to that path with export. Restart the app and select the evaluation run. Generated artifacts stay local. The candidate does not replace the notebook bundle.
+
+For individual experiments use the folder IDs printed by ShopFlow. Replace TRAIN_ID and EVAL_ID below with different IDs. Training refuses to overwrite the output.
+
+```sh
+python -m shopflow.v2 --cycles 8 --seed 603 --concurrency 4
+python -m shopflow.v2 --cycles 5 --seed 704 --concurrency 8
+python -m investigation.experiment train TRAIN_ID
+python -m investigation.experiment evaluate EVAL_ID --model ml_engine/artifacts/candidate.joblib
+```
+
+The Random Forest receives 19 features including previous-request windows, trends and completion gaps. Each batch starts with empty history. Missing warm-up features use training medians. Callers should send the previous 20 completions with a new request and inspect the last result. An alert fires at model score ≥ 0.54 or HTTP 5xx. The score alone excludes the HTTP rule.
+
+The [original simulation report](https://github.com/radhikarajput0410-wq/TraceMind-AI/blob/cf45ff18d00b78c15692ffd51e0e230dbd064e48/ml_engine/reports/final_generalization_report.csv) records 249 detected anomalous requests, 6 misses and 58 false positives on 1,304 held-out checkouts. Precision was 81.11%, recall 97.65% and F1 88.61%. These are request-level metrics from the original frozen model. Fresh runs vary. Concurrent bursts occur primarily in healthy controls, so completion gaps can reveal simulator scheduling. Test with mixed concurrency before any production claims.
+
+## Investigation architecture
+
+- FastAPI exposes GET /api/v1/runs and /runs/{run_id}, POST /api/v1/detect (rows), /investigate (one measurement), /review (one measurement), and the existing /incidents CRUD routes under /api/v1.
+- LangGraph runs evidence localization, TF-IDF retrieval over six small runbooks, and explanation. Service timing rules assume sequential downstream calls. The default explanation is deterministic. For local retrieval-augmented generation set TRACEMIND_OLLAMA_MODEL to an installed Ollama model name before launching. Only localhost port 11434 is used. Drafts are labelled and fall back to evidence on connection failure. Review stores evidence and the original runbook recommendation.
+- The MCP stdio server runs separately via `python -m investigation.tools`. Configure your client with the project root as working directory and the environment's Python executable. It offers lookup_runbook and open_incidents. The second tool needs the local API.
+- SQLite saves tickets in tracemind-demo.db by default. For the existing PostgreSQL setup, configure .env using .env.example, start `docker compose up -d postgres`, run `python -m alembic upgrade head`, set `TRACEMIND_POSTGRES=1` in the app shell and restart. SQLite and Postgres have separate data.
+
+## Optional MLflow
+
+In a separate environment install the full mlflow 3.x package and start a local tracking server.
+
+```sh
+mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db --artifacts-destination ./mlartifacts
+```
+
+From the application environment run the evaluation command with --track or --register. The latter creates a versioned TraceMind-Checkout-Bundle artifact with run metrics and the feature list. It is a joblib bundle for the local scorer, not a standalone MLflow serving endpoint. Registration never changes the active model.
+
+## Checks and packaging
+
+```sh
+python -m pip install -r backend/requirements-dev.txt
+python -m pytest backend/tests tests/test_investigation.py
+python -m unittest shopflow.test_v2
+docker build -f investigation/Dockerfile -t tracemind-local .
+docker run --rm -p 127.0.0.1:8501:8501 -v tracemind-state:/state tracemind-local
+```
+
+The container exposes the dashboard only and starts in sample mode. Local model files, run folders and .env are excluded. Use the native launcher for the API docs and MCP integration.

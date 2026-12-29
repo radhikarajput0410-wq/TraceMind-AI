@@ -1,0 +1,10 @@
+-r ../backend/requirements.txt
+-r ../shopflow/requirements.txt
+aiosqlite>=0.20
+pandas>=2.2,<3
+scikit-learn>=1.6,<2
+joblib>=1.4
+langgraph>=1,<2
+streamlit>=1.51,<2
+mcp>=1.12,<2
+mlflow-skinny>=3,<4

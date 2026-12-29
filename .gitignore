@@ -41,3 +41,9 @@ logs/
 # Operating system
 .DS_Store
 Thumbs.db
+# Local experiment state
+mlruns/
+mlartifacts/
+*.db-*
+ml_engine/artifacts/
+.ruff_cache/
