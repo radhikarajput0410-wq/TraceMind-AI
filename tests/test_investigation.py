@@ -190,3 +190,17 @@ def test_inventory_timing_attribution(client):
         "Payment 69.4 ms",
         "Unattributed time 15.7 ms",
     }.issubset(report["evidence"])
+
+
+def test_dashboard_port_fallback(monkeypatch):
+    import socket
+    from investigation.start import dashboard_port
+
+    def busy_first(self, address):
+        if address[1] == 8501:
+            raise OSError("busy")
+
+    monkeypatch.setattr(socket.socket, "bind", busy_first)
+    assert dashboard_port("127.0.0.1") == 8502
+    with pytest.raises(SystemExit):
+        dashboard_port("0.0.0.0")
