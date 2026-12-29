@@ -25,7 +25,7 @@ def stop(proc):
             proc.wait()
 
 
-async def experiment(out, runs, seed, port):
+async def experiment(out, runs, seed, port, *, workload=None):
     rng = random.Random(seed)
     run = uuid4().hex
     out.mkdir(parents=True, exist_ok=False)
@@ -66,27 +66,31 @@ async def experiment(out, runs, seed, port):
             data = writer("features.csv", ["trace_id", "timestamp", "order_ms", "inventory_ms",
                                            "payment_ms", "http_status"])
             labels = writer("labels.csv", ["trace_id", "scenario", "is_anomaly"])
-            cases = ["normal"] * 7 + ["slow_inventory", "slow_payment", "payment_failure"]
-            for _ in range(runs):
-                rng.shuffle(cases)
-                for case in cases:
-                    trace = uuid4().hex
-                    payload = dict(trace_id=trace, sku=rng.choice(["book", "bag", "pen"]),
-                                   quantity=rng.randint(1, 5),
-                                   delay_ms=rng.randint(180, 450) if case == "slow_payment" else rng.randint(8, 60),
-                                   inventory_delay_ms=rng.randint(180, 450) if case == "slow_inventory" else rng.randint(5, 40),
-                                   payment_error=case == "payment_failure")
-                    response = await client.post(urls[0] + "/checkout", json=payload)
-                    if response.status_code != (503 if payload["payment_error"] else 200):
-                        raise RuntimeError(f"Unexpected response {response.status_code} for {trace}")
-                    event = response.json()
-                    data.writerow([event["trace_id"], event["timestamp"], event["elapsed_ms"],
-                                   event["spans"]["inventory"], event["spans"]["payment"], event["status"]])
-                    labels.writerow([event["trace_id"], case, int(case != "normal")])
+            if workload:
+                await workload(client, urls[0], rng, data, labels)
+            else:
+                cases = ["normal"] * 7 + ["slow_inventory", "slow_payment", "payment_failure"]
+                for _ in range(runs):
+                    rng.shuffle(cases)
+                    for case in cases:
+                        trace = uuid4().hex
+                        payload = dict(trace_id=trace, sku=rng.choice(["book", "bag", "pen"]),
+                                       quantity=rng.randint(1, 5),
+                                       delay_ms=rng.randint(180, 450) if case == "slow_payment" else rng.randint(8, 60),
+                                       inventory_delay_ms=rng.randint(180, 450) if case == "slow_inventory" else rng.randint(5, 40),
+                                       payment_error=case == "payment_failure")
+                        response = await client.post(urls[0] + "/checkout", json=payload)
+                        if response.status_code != (503 if payload["payment_error"] else 200):
+                            raise RuntimeError(f"Unexpected response {response.status_code} for {trace}")
+                        event = response.json()
+                        data.writerow([event["trace_id"], event["timestamp"], event["elapsed_ms"],
+                                       event["spans"]["inventory"], event["spans"]["payment"], event["status"]])
+                        labels.writerow([event["trace_id"], case, int(case != "normal")])
             for role, url in zip(ROLES, urls):
                 metrics = (await client.get(url + "/metrics")).raise_for_status()
                 (out / f"{role}.prom").write_bytes(metrics.content)
-    print(f"Saved {runs*10} requests to {out}")
+    if workload is None:
+        print(f"Saved {runs*10} requests to {out}")
 
 
 if __name__ == "__main__":
