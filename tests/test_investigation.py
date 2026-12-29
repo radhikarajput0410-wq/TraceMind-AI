@@ -204,3 +204,14 @@ def test_dashboard_port_fallback(monkeypatch):
     assert dashboard_port("127.0.0.1") == 8502
     with pytest.raises(SystemExit):
         dashboard_port("0.0.0.0")
+
+
+def test_timeline_counts():
+    from investigation.timeline import timeline
+
+    html = timeline([True] * 4 + [False] * 8, [503] + [200] * 11)
+    assert "HTTP 5xx (1)" in html and "Latency (3)" in html
+    assert html.count("height:112.0px") == 4
+    assert "No alerts" in timeline([False], [200])
+    grouped = timeline([True] * 101, [200] * 100 + [503])
+    assert "Request 100–101 · HTTP 5xx 1 · Latency 1" in grouped

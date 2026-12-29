@@ -4,6 +4,8 @@ import httpx
 import pandas as pd
 import streamlit as st
 
+from investigation.timeline import timeline
+
 st.set_page_config(page_title="TraceMind • Operations", page_icon="🔎", layout="wide")
 BASE = "http://127.0.0.1:8010/api/v1"
 
@@ -105,19 +107,7 @@ with overview:
     with st.container(border=True):
         st.subheader("Alert timeline")
         st.caption("Each bar counts flagged requests in a consecutive group. HTTP errors take priority when both detectors fire.")
-        size = max(1, (len(df) + 49) // 50)
-        counts = pd.DataFrame({
-            "First request": (df.index // size) * size + 1,
-            "HTTP 5xx": errors.astype(int),
-            "Latency": (df.alert & ~errors).astype(int),
-        }).groupby("First request").sum().reset_index()
-        bars = alt.Chart(counts).transform_fold(["HTTP 5xx", "Latency"], as_=["Signal", "Alerts"]).mark_bar().encode(
-            x=alt.X("First request:O", title=f"First request in each group of {size}", axis=alt.Axis(labelAngle=0, labelOverlap=True)),
-            y=alt.Y("Alerts:Q", axis=alt.Axis(tickMinStep=1)),
-            color=alt.Color("Signal:N", scale=alt.Scale(domain=["HTTP 5xx", "Latency"], range=["#FF8295", "#FFC379"]), legend=alt.Legend(orient="top", title=None)),
-            tooltip=["First request:O", "Signal:N", "Alerts:Q"],
-        ).properties(height=130)
-        st.altair_chart(bars, width="stretch")
+        st.html(timeline(df.alert.tolist(), df.http_status.tolist()))
     st.caption("Open Trace investigation to inspect a request and review the recommended checks.")
 with traces:
     st.subheader("Request explorer")
