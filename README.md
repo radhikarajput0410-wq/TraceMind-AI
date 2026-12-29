@@ -108,3 +108,17 @@ Preview the restricted mode locally after building the image and stopping the de
 ```sh
 docker run --rm -e TRACEMIND_PUBLIC_DEMO=1 -p 127.0.0.1:8501:8501 tracemind-local
 ```
+
+### Deploy your trained model to a private Hugging Face Docker Space
+
+From the project root in the activated Windows environment, check the local trusted model first. The first command creates a temporary package and uploads nothing.
+
+```bat
+python -m investigation.deploy_space
+python -m pip install "huggingface_hub>=1,<2"
+python -m investigation.deploy_space --create TraceMind-AI
+```
+
+Enter a Hugging Face write token at the hidden prompt. The script creates a new private Space under your account and refuses to overwrite an existing one. The upload includes app source and your trained model. No Groq key is needed. Keep the Space private if you want to restrict downloads of the model or source.
+
+Open the printed Space URL and wait for Running. Verify the detector name, threshold and the alert count from the local check. Investigate request 8 and check for PAY-503. The demo intentionally omits ticket management and hosted AI. If a build fails, inspect the build log before creating another Space.

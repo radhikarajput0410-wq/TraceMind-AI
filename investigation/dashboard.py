@@ -55,7 +55,8 @@ if result["threshold"] is None:
     st.sidebar.warning("No trained bundle found. Showing rule-based alerts.")
 else:
     st.sidebar.caption(f"Alert threshold {result['threshold']:.2f} or HTTP 5xx")
-st.sidebar.markdown("[API reference](http://127.0.0.1:8010/docs)")
+if not public:
+    st.sidebar.markdown("[API reference](http://127.0.0.1:8010/docs)")
 st.title("Checkout reliability")
 st.caption(f"{result['mode']}  ·  {provider} explanations")
 st.caption(

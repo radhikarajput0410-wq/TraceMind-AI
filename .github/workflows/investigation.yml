@@ -65,3 +65,36 @@ jobs:
               assert c.post(base+"investigate?provider=groq", json=row).status_code == 403
               assert c.post(base+"investigate", json=row).json()["runbook"]["id"] == "PAY-503"
           PY
+      - name: Build private Space package with disposable model
+        run: |
+          mkdir -p /tmp/space
+          docker run --rm -i --user "$(id -u):$(id -g)" -v /tmp/space:/output tracemind-local python - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from investigation.deploy_space import package
+          from investigation.api import demo
+          from investigation.experiment import train
+          with TemporaryDirectory() as root:
+              folder = Path(root)
+              df = demo()
+              df.to_csv(folder / "features.csv", index=False)
+              df["is_anomaly"] = (df.order_ms > 180).astype(int)
+              df[["trace_id","is_anomaly"]].to_csv(folder / "labels.csv", index=False)
+              (folder / "complete.json").write_text(json.dumps({"rows":len(df)}))
+              train(folder, folder / "model.joblib")
+              package(Path("/output"), folder / "model.joblib")
+          PY
+          docker build -t space-preview /tmp/space
+          docker run -d --name preview space-preview
+          trap 'docker logs preview; docker rm -f preview' EXIT
+          docker exec -i preview python - <<'PY'
+          import httpx
+          from streamlit.testing.v1 import AppTest
+          httpx.Client(transport=httpx.HTTPTransport(retries=8)).get("http://127.0.0.1:8501/_stcore/health").raise_for_status()
+          ui = AppTest.from_file("investigation/dashboard.py", default_timeout=45).run()
+          assert not ui.exception and not ui.error
+          next(b for b in ui.button if b.label == "Investigate trace").click().run()
+          assert not ui.exception and not ui.error
+          assert not any(b.label == "Confirm and save incident" for b in ui.button)
+          PY
