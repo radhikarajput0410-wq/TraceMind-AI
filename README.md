@@ -94,3 +94,7 @@ Resolve an incident, then investigate another alert for the same service. The da
 Local mode requires no hosted key. To enable Gemini or Groq, put GEMINI_API_KEY or GROQ_API_KEY in the ignored root .env file. In Anaconda Prompt set the matching model before starting the app, for example `set "TRACEMIND_GROQ_MODEL=your-model-id"` or `set "TRACEMIND_GEMINI_MODEL=your-model-id"`. Substitute a model available to your account. Restart and explicitly select the provider in the sidebar.
 
 Hosted generation sends the service hypothesis, timing and HTTP evidence and runbook guidance to that provider. Trace IDs and prior ticket text stay local. Check account quotas and pricing before enabling it. Saving an incident does not trigger generation.
+
+### Isolated workflow check
+
+Run `python -m investigation.smoke` from the project root. It loads the configured detector or demo rules and runs an in-process FastAPI checkout investigation, duplicate review and resolution against disposable in-memory SQLite. No running server is required. The container CI job also checks the launched dashboard and API with demo rules.

@@ -16,3 +16,16 @@ jobs:
       - run: python -m pip install -r investigation/requirements.txt -r backend/requirements-dev.txt
       - run: python -m pytest tests/test_investigation.py
       - run: python -m unittest shopflow.test_v2
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f investigation/Dockerfile -t tracemind-local .
+      - name: Verify packaged API and dashboard
+        run: |
+          docker run -d --name demo tracemind-local
+          trap 'docker logs demo; docker rm -f demo' EXIT
+          docker exec demo python -c "import httpx; httpx.Client(transport=httpx.HTTPTransport(retries=8)).get('http://127.0.0.1:8501/_stcore/health').raise_for_status()"
+          docker exec demo python -m investigation.diagnose
+          docker exec demo python -m investigation.smoke
