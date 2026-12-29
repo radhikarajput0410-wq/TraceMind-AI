@@ -2,11 +2,13 @@ import json
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +18,7 @@ from backend.app.core.enums import IncidentSource, Severity
 from backend.app.db.base import Base
 from backend.app.db.session import lifespan
 from backend.app.models.incident import Incident
+from investigation.assistant import configured
 from investigation.detection import MODEL, RUNS, read_run, score
 from investigation.graph import graph
 
@@ -130,6 +133,7 @@ def runs():
     return {
         "runs": ["example"] + [f.parent.name for f in folders],
         "model_present": MODEL.is_file(),
+        "providers": list(configured()),
     }
 
 
@@ -160,15 +164,47 @@ def detect(batch: Batch):
 
 
 @app.post("/api/v1/investigate")
-def investigate(trace: Measurement):
-    return graph.invoke({"trace": trace.model_dump(mode="json")})
+async def investigate(
+    trace: Measurement,
+    db: Database,
+    provider: Literal["local", "groq", "gemini"] = "local",
+):
+    key = uuid5(NAMESPACE_URL, "tracemind/review/" + str(trace.trace_id))
+    query = (
+        select(Incident)
+        .where(Incident.status == "RESOLVED", Incident.id != key)
+        .order_by(Incident.updated_at.desc())
+        .limit(100)
+    )
+    history = [
+        {
+            "title": r.title,
+            "description": r.description,
+            "service": r.service_name,
+            "id": str(r.id),
+        }
+        for r in (await db.scalars(query)).all()
+    ]
+    await db.rollback()
+    report = await run_in_threadpool(
+        graph.invoke,
+        {
+            "trace": trace.model_dump(mode="json"),
+            "provider": provider,
+            "history": history,
+        },
+    )
+    report.pop("history", None)
+    return report
 
 
 @app.post("/api/v1/review")
 async def review(trace: Measurement, db: Database):
     # Human selects a trace. Retries must not create duplicate tickets.
     key = uuid5(NAMESPACE_URL, "tracemind/review/" + str(trace.trace_id))
-    report = await run_in_threadpool(investigate, trace)
+    report = await run_in_threadpool(
+        graph.invoke, {"trace": trace.model_dump(mode="json"), "provider": "off"}
+    )
     row = Incident(
         id=key,
         title=report["reason"],

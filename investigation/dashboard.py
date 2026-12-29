@@ -29,6 +29,15 @@ def api(path, payload=None, method=None):
 st.sidebar.title("TraceMind")
 st.sidebar.caption("SHOPFLOW  /  OPERATIONS")
 available = api("/runs")
+provider = st.sidebar.selectbox(
+    "Explanation", ["local", *available.get("providers", [])]
+)
+if provider != "local":
+    st.sidebar.info(
+        "Investigate sends timings, status codes, hypothesis and a runbook to "
+        + provider
+        + ". No trace IDs or history."
+    )
 run = st.sidebar.selectbox("Checkout run", available["runs"])
 if st.sidebar.button("Refresh measurements"):
     st.session_state.pop("cache", None)
@@ -82,13 +91,29 @@ with traces:
         }
         if st.button("Investigate trace", type="primary"):
             with st.spinner("Checking spans and searching runbooks…"):
-                st.session_state.report = api("/investigate", payload)
+                st.session_state.report = api(
+                    "/investigate?provider=" + provider, payload
+                )
         report = st.session_state.get("report")
-        if report and report["trace"]["trace_id"] == payload["trace_id"]:
+        if (
+            report
+            and report.get("provider", "local") == provider
+            and report["trace"]["trace_id"] == payload["trace_id"]
+        ):
             st.subheader(report["reason"])
             st.caption("Hypothesis • " + report["generation"])
             st.write(" · ".join(report["evidence"]))
-            st.info(report["summary"])
+            st.text(report["summary"])
+            with st.expander(
+                "Related resolved incidents", expanded=bool(report.get("similar"))
+            ):
+                if not report.get("similar"):
+                    st.caption(
+                        "No close same-service matches among the latest 100 resolved incidents."
+                    )
+                for match in report.get("similar", []):
+                    st.text(f"{match['title']} • similarity {match['similarity']:.2f}")
+                    st.caption(match["id"])
             st.write(
                 "Runbook", report["runbook"]["id"], "—", report["runbook"]["action"]
             )

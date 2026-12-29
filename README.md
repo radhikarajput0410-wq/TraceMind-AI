@@ -57,7 +57,7 @@ The [original simulation report](https://github.com/radhikarajput0410-wq/TraceMi
 ## Investigation architecture
 
 - FastAPI exposes GET /api/v1/runs and /runs/{run_id}, POST /api/v1/detect (rows), /investigate (one measurement), /review (one measurement), and the existing /incidents CRUD routes under /api/v1.
-- LangGraph runs evidence localization, TF-IDF retrieval over six small runbooks, and explanation. Service timing rules assume sequential downstream calls. The default explanation is deterministic. For local retrieval-augmented generation set TRACEMIND_OLLAMA_MODEL to an installed Ollama model name before launching. Only localhost port 11434 is used. Drafts are labelled and fall back to evidence on connection failure. Review stores evidence and the original runbook recommendation.
+- LangGraph runs evidence localization, TF-IDF retrieval over six small runbooks, and explanation. Service timing rules assume sequential downstream calls. The default explanation is deterministic. For local retrieval-augmented generation set TRACEMIND_OLLAMA_MODEL to an installed Ollama model name before launching. Ollama uses localhost port 11434. Drafts are labelled and fall back to evidence on connection failure. Review stores evidence and the original runbook recommendation.
 - The MCP stdio server runs separately via `python -m investigation.tools`. Configure your client with the project root as working directory and the environment's Python executable. It offers lookup_runbook and open_incidents. The second tool needs the local API.
 - SQLite saves tickets in tracemind-demo.db by default. For the existing PostgreSQL setup, configure .env using .env.example, start `docker compose up -d postgres`, run `python -m alembic upgrade head`, set `TRACEMIND_POSTGRES=1` in the app shell and restart. SQLite and Postgres have separate data.
 
@@ -82,3 +82,15 @@ docker run --rm -p 127.0.0.1:8501:8501 -v tracemind-state:/state tracemind-local
 ```
 
 The container exposes the dashboard only and starts in sample mode. Local model files, run folders and .env are excluded. Use the native launcher for the API docs and MCP integration.
+
+### Verify a running demo
+
+Leave the app running and run `python -m investigation.diagnose` from the project root in a second activated terminal. Check the detector and threshold. PASS verifies a 503 alert and database access even in demo mode. Demo rules indicate that the trained bundle is missing.
+
+Resolve an incident, then investigate another alert for the same service. The dashboard searches recent resolved incidents for similar evidence. Treat matches as context and verify the current trace independently.
+
+### Optional hosted drafts
+
+Local mode requires no hosted key. To enable Gemini or Groq, put GEMINI_API_KEY or GROQ_API_KEY in the ignored root .env file. In Anaconda Prompt set the matching model before starting the app, for example `set "TRACEMIND_GROQ_MODEL=your-model-id"` or `set "TRACEMIND_GEMINI_MODEL=your-model-id"`. Substitute a model available to your account. Restart and explicitly select the provider in the sidebar.
+
+Hosted generation sends the service hypothesis, timing and HTTP evidence and runbook guidance to that provider. Trace IDs and prior ticket text stay local. Check account quotas and pricing before enabling it. Saving an incident does not trigger generation.
