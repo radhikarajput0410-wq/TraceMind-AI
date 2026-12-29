@@ -1,0 +1,11 @@
+scenario,Total,Actual_Anomalies,Predicted_Anomalies,False_Positives,False_Negatives,Mean_Probability
+cascade,43,43,43,0,0,0.9857090579658979
+gradual_degradation,37,37,35,0,2,0.85383241980557
+intermittent,40,15,37,22,0,0.7151682493816992
+multiple_failures,38,38,38,0,0,0.9700677503369001
+normal,324,0,0,0,0,0.029959364829694038
+payment_failure,35,35,35,0,0,0.6543516565759115
+recovery,140,0,5,5,0,0.13350773213201372
+slow_inventory,39,39,38,0,1,0.8526751884058155
+slow_payment,48,48,45,0,3,0.9004451870956726
+traffic_spike,560,0,31,31,0,0.22976205747408604

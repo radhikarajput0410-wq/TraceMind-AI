@@ -1,0 +1,33 @@
+{
+    "features": [
+        "order_ms",
+        "inventory_ms",
+        "payment_ms",
+        "order_ms_mean_10",
+        "inventory_ms_mean_10",
+        "payment_ms_mean_10",
+        "order_ms_std_10",
+        "inventory_ms_std_10",
+        "payment_ms_std_10",
+        "order_ms_zscore_10",
+        "inventory_ms_zscore_10",
+        "payment_ms_zscore_10",
+        "inventory_ms_trend",
+        "payment_ms_trend",
+        "inventory_ms_change",
+        "payment_ms_change",
+        "rolling_error_rate",
+        "request_gap_ms",
+        "rolling_request_gap"
+    ],
+    "threshold": 0.54,
+    "model_version": "2.0.0",
+    "algorithm": "RandomForestClassifier",
+    "http_rule": "500-599",
+    "sklearn_version": "1.9.1",
+    "created_at": "2026-12-29T10:26:54.773378+00:00",
+    "training_run": "ff54f00aab",
+    "validation_run": "ac57a755fc",
+    "feature_engineering_version": "2.0.0",
+    "test_run": "39732808e0"
+}
