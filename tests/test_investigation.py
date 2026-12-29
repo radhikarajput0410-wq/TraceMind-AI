@@ -176,3 +176,17 @@ def test_diagnostics(client, capsys):
     client.base_url = "http://testserver/api/v1/"
     check(client)
     assert "PASS" in capsys.readouterr().out
+
+
+def test_inventory_timing_attribution(client):
+    row = json.loads(api.demo().to_json(orient="records", date_format="iso"))[4]
+    row.update(order_ms=307.1, inventory_ms=222.0, payment_ms=69.4)
+    report = client.post("/api/v1/investigate", json=row).raise_for_status().json()
+    assert report["runbook"]["id"] == "INV-SLOW"
+    assert report["service"] == "inventory"
+    assert {
+        "Checkout total 307.1 ms",
+        "Inventory 222.0 ms",
+        "Payment 69.4 ms",
+        "Unattributed time 15.7 ms",
+    }.issubset(report["evidence"])

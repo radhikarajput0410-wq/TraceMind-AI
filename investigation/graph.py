@@ -65,6 +65,7 @@ def localize(state):
     extra = t["order_ms"] - inv - pay
     proof = [
         f"Checkout HTTP {t['http_status']}",
+        f"Checkout total {t['order_ms']:.1f} ms",
         f"Inventory {inv:.1f} ms",
         f"Payment {pay:.1f} ms",
         f"Unattributed time {extra:.1f} ms",
@@ -154,9 +155,13 @@ def explain(state):
     if provider == "off" or (provider == "local" and not model):
         return fallback
     prompt = (
-        "Summarize in two short sentences. Use only supplied evidence. "
-        "Describe the hypothesis as tentative. Do not suggest actions beyond this runbook. "
-        + str([state["reason"], state["evidence"], state["runbook"]])
+        "Write two short sentences. First describe the observed symptom only. "
+        "Do not repeat numbers or timings. They appear separately in the UI. "
+        "Second, suggest only checks from the runbook as next steps. "
+        "Never present checks as observed facts or possible causes. "
+        "The underlying cause is unconfirmed. "
+        f"Observation: {state['reason']}. Measurements: {state['evidence']}. "
+        f"Recommended checks: {state['runbook']['action']}"
     )
     if provider != "local":
         try:
