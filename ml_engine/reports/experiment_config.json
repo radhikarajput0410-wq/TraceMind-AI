@@ -1,0 +1,15 @@
+{
+    "validation_run": "850a03842f",
+    "test_run": "a84df3a3e2",
+    "best_threshold": 0.5699950453291557,
+    "iqr_thresholds": {
+        "order_ms": 193.57675,
+        "inventory_ms": 70.994,
+        "payment_ms": 85.20237499999999
+    },
+    "minimal_features": [
+        "inventory_ms",
+        "payment_ms"
+    ],
+    "random_state": 42
+}
