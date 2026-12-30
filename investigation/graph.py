@@ -8,73 +8,7 @@ from langgraph.graph import END, START, StateGraph
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 from investigation.assistant import draft
-
-BOOKS = {
-    "PAY-503": (
-        "payment failure upstream 503",
-        "Check payment provider health and retry volume. Verify idempotency before replaying a charge.",
-    ),
-    "PAY-SLOW": (
-        "payment latency slow",
-        "Compare payment spans with gateway latency and connection pool wait time.",
-    ),
-    "INV-SLOW": (
-        "inventory latency slow",
-        "Inspect inventory query duration, lock waits and cache hit rate.",
-    ),
-    "BOTH": (
-        "inventory payment simultaneous latency",
-        "Check shared resource saturation and network delay across both dependencies.",
-    ),
-    "ORDER": (
-        "order checkout overhead latency",
-        "Compare order self time with queue depth and worker saturation.",
-    ),
-    "UNKNOWN": (
-        "unknown error checkout evidence",
-        "Collect downstream status and compare neighbouring traces before assigning a cause.",
-    ),
-}
-
-
-# Each entry is an authored troubleshooting note, not observed telemetry.
-GUIDES = {
-    "PAY-503": ("Payment unavailable", "gateway unavailable provider rejected charge service unavailable",
-                "Match the checkout and gateway response codes. Check whether a charge was recorded before retrying."),
-    "PAY-SLOW": ("Payment delays", "slow gateway connection pool waits card authorization delay",
-                 "Compare gateway duration with time waiting for a free connection. A long wait can delay an otherwise fast payment."),
-    "INV-SLOW": ("Inventory delays", "slow stock lookup database locks cache misses",
-                 "Compare a slow stock lookup with a healthy one for the same item. Look for a change in query time or cache hits."),
-    "BOTH": ("Shared slowdown", "both services slow together shared saturation dependencies",
-             "Compare both spans over the same time window. Look for a common network path or worker pool before attributing the delay."),
-    "ORDER": ("Checkout overhead", "order queue worker checkout self time",
-              "Check for overlapping spans before attributing the remaining time to checkout. Compare queue and worker timings."),
-    "UNKNOWN": ("Insufficient evidence", "unknown incomplete missing evidence",
-                "Collect the missing downstream response and compare adjacent traces. A checkout error alone cannot identify a failing dependency."),
-}
-
-
-def _index():
-    docs = [keywords + " " + GUIDES[key][1] for key, (keywords, _) in BOOKS.items()]
-    words = TfidfVectorizer(ngram_range=(1, 2))
-    chars = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
-    return [(weight, vectorizer, vectorizer.fit_transform(docs))
-            for weight, vectorizer in [(0.7, words), (0.3, chars)]]
-
-
-INDEX = _index()
-
-
-def retrieve(query):
-    scores = sum(weight * (matrix @ vectorizer.transform([query]).T).toarray().ravel()
-                 for weight, vectorizer, matrix in INDEX)
-    first, second = scores.argsort()[-2:][::-1]
-    key = list(BOOKS)[first]
-    if scores[first] < 0.13 or scores[first] - scores[second] < 0.035:
-        key = "UNKNOWN"
-    title, _, check = GUIDES[key]
-    return {"id": key, "action": BOOKS[key][1], "title": title, "check": check,
-            "source": f"ShopFlow operations guide · {key}"}
+from investigation.knowledge import retrieve
 
 
 class State(TypedDict, total=False):

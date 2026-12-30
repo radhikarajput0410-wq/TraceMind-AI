@@ -16,3 +16,4 @@
 !deployment/
 !deployment/sklearn.txt
 !deployment/detector.joblib
+!investigation/shopflow.pdf

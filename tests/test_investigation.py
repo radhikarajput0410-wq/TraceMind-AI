@@ -234,3 +234,14 @@ def test_runbook_search(query, expected):
     assert guide["id"] == expected
     assert expected in guide["source"]
     assert guide["check"]
+
+
+def test_pdf_citations():
+    from investigation.knowledge import GUIDES, VECTORS
+    assert VECTORS.shape == (18, 8)
+    assert len({g["id"] for g in GUIDES}) == 6
+    for number, guide in enumerate(GUIDES, 1):
+        assert guide["source"].endswith(f"p. {number}")
+        assert guide["follow"] and retrieve(guide["terms"]) == guide
+    assert "query plans" in retrieve("stock lookup delayed")["follow"]
+    assert "p. 1" in retrieve("gateway unavailable")["source"]

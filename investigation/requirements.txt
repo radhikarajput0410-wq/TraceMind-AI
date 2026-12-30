@@ -9,3 +9,4 @@ streamlit>=1.51,<2
 altair>=5,<7
 mcp>=1.12,<2
 mlflow-skinny>=3,<4
+pypdf>=5,<7

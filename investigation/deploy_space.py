@@ -49,9 +49,9 @@ def package(folder, model):
     if threshold is None or rows.score.isna().any() or not rows.alert.iloc[7]:
         raise SystemExit("Model check failed")
     print(f"{mode} | threshold {threshold} | {len(rows)} traces | {int(rows.alert.sum())} alerts")
-    files = [".streamlit/config.toml"]
+    files = [".streamlit/config.toml", "investigation/shopflow.pdf"]
     files += ["investigation/" + name + ".py" for name in
-              "api assistant dashboard detection graph start timeline".split()]
+              "api assistant dashboard detection graph knowledge start timeline".split()]
     files += ["backend/app/" + name + ".py" for name in (
         "api/v1/incidents core/config core/enums core/exceptions db/base db/session "
         "models/incident repositories/incident_repository schemas/incident services/incident_service"
@@ -62,7 +62,7 @@ def package(folder, model):
         copyfile(ROOT / name, target)
     copyfile(model, folder / "detector.joblib")
     requirements = (ROOT / "backend/requirements.txt").read_text(encoding="utf-8")
-    requirements += "\nhttpx\naiosqlite\npandas>=2.2,<3\njoblib>=1.4\nlanggraph>=1,<2\nstreamlit>=1.51,<2\naltair>=5,<7\n"
+    requirements += "\npypdf>=5,<7\nhttpx\naiosqlite\npandas>=2.2,<3\njoblib>=1.4\nlanggraph>=1,<2\nstreamlit>=1.51,<2\naltair>=5,<7\n"
     requirements += f"scikit-learn=={sklearn.__version__}\n"
     for name, content in [("README.md", CARD), ("Dockerfile", DOCKER), ("requirements.txt", requirements)]:
         (folder / name).write_text(content, encoding="utf-8")

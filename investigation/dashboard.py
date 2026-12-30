@@ -5,9 +5,18 @@ import pandas as pd
 import streamlit as st
 
 from investigation.timeline import timeline
+from investigation.knowledge import PDF, retrieve
 
 st.set_page_config(page_title="TraceMind • Operations", page_icon="🔎", layout="wide")
 BASE = "http://127.0.0.1:8010/api/v1"
+
+
+def source_panel(guide, key):
+    st.caption(guide["source"] + " · Suggested checks, cause unconfirmed")
+    with st.expander("Follow-up and source PDF"):
+        st.write(guide["follow"])
+        st.download_button("Download ShopFlow guide", PDF.read_bytes(),
+                           "shopflow.pdf", "application/pdf", key=key)
 
 
 def api(path, payload=None, method=None):
@@ -205,7 +214,7 @@ with traces:
             st.markdown("**Next checks**")
             st.write(guide["action"])
             st.write(guide["check"])
-            st.caption(guide["source"] + " · Suggested checks, cause unconfirmed")
+            source_panel(guide, "trace_pdf")
             st.download_button(
                 "Download evidence", json.dumps(report, indent=2), "trace-report.json"
             )
@@ -214,7 +223,6 @@ with traces:
                 st.success("Saved in incident queue • " + saved["id"])
 with queue:
     if public:
-        from investigation.graph import retrieve
 
         st.subheader("Find a troubleshooting guide")
         st.caption("Search six ShopFlow guides by symptom. Try “stock lookup delayed” or “gateway unavailable”.")
@@ -225,7 +233,7 @@ with queue:
                 st.markdown("**" + guide["title"] + "**")
                 st.write(guide["action"])
                 st.write(guide["check"])
-                st.caption(guide["source"] + " · Local keyword and spelling match")
+                source_panel(guide, "search_pdf")
         st.stop()
     st.subheader("Incident history")
     status = st.selectbox("Incident status", ["All", "OPEN", "RESOLVED"])
