@@ -81,6 +81,10 @@ st.html(f"""<div class="tm-head"><svg width="34" height="34" viewBox="0 0 34 34"
 <path d="M5 18h6l4-10 5 18 3-10h6" stroke="#09232a" stroke-width="3" fill="none" stroke-linejoin="round"/>
 </svg><span class="tm-logo">TraceMind</span> / ShopFlow <span class="tm-tag">{badge}</span></div>""")
 st.title("Checkout reliability")
+if st.toggle("Live monitor · simulated traffic"):
+    from investigation.monitor import render as render_monitor
+    render_monitor(st, api)
+    st.stop()
 threshold = result["threshold"]
 policy = f"score ≥ {threshold:.2f} or HTTP 5xx" if threshold is not None else "demo rules"
 st.caption(f"{'Simulated sample' if run == 'example' else 'Replay ' + run}   ·   {result['mode']}   ·   {policy}   ·   {provider} explanations")

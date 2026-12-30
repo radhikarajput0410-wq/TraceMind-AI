@@ -51,7 +51,7 @@ def package(folder, model):
     print(f"{mode} | threshold {threshold} | {len(rows)} traces | {int(rows.alert.sum())} alerts")
     files = [".streamlit/config.toml", "investigation/shopflow.pdf"]
     files += ["investigation/" + name + ".py" for name in
-              "api assistant copilot dashboard detection evaluate_search graph knowledge start timeline".split()]
+              "api assistant copilot dashboard detection evaluate_search graph knowledge monitor start timeline".split()]
     files += ["backend/app/" + name + ".py" for name in (
         "api/v1/incidents core/config core/enums core/exceptions db/base db/session "
         "models/incident repositories/incident_repository schemas/incident services/incident_service"

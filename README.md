@@ -13,6 +13,14 @@ Investigate a slow checkout from a single trace. Replay a local ShopFlow workloa
 
 The model flags a request. Timing and HTTP rules localize symptoms. Open **Follow-up and source PDF** to verify the cited page in the [ShopFlow guide](investigation/shopflow.pdf). Each of its six pages documents one simulated procedure. The app extracts three passages per page at startup. Search blends lexical similarity (85%, the stronger of passage TF-IDF for multi-term matches and 70/30 word/character TF-IDF over search terms) with the best passage cosine similarity (15%, eight-dimensional latent semantic analysis learned from this guide). SQLite stores normalized vectors in memory per thread and computes exact cosine matches. No embedding API or external vector database is needed. Shared single terms, lexical scores below 0.13 or a lead below 0.035 return UNKNOWN. These are heuristics, not calibrated probabilities. The hosted app uses templates. Local optional LLMs draft explanations from evidence and guidance. The public demo has no access to private incident history.
 
+## Live monitor
+
+Turn on **Live monitor · simulated traffic** for an independent session. Select a profile and enable **Auto-refresh**. The first 24 synthetic requests are ready immediately. Each active refresh adds six requests roughly every three seconds. Synthetic completion times model load independently of wall time. Switching profiles starts a fresh stream. Pause before leaving the monitor.
+
+The detector receives the previous 20 measurements and the new batch. Only new results enter the rolling 120-request window. Severity is a demo policy per flagged request. Detector-only flags are Medium. HTTP 5xx responses are High, escalating to Critical from the third consecutive 5xx until a successful response. These are per-request alerts, not confirmed incidents.
+
+Pause to export flagged rows or **Investigate alert** for evidence and a cited PDF procedure. No database tickets, external notifications or actual checkout traffic are generated. Streams reset with the browser session.
+
 ## Quick start on Windows
 
 From the repository root in Anaconda Prompt, use the environment where you trained the model.

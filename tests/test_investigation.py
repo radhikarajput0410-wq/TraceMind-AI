@@ -304,3 +304,45 @@ def test_groq_conversation(client, monkeypatch):
     result = client.post(url, json=body).json()
     assert result["draft"] is None and "cache" in result["text"]
     assert client.post(url, json=dict(body, previous=["q"] * 4)).status_code == 422
+
+
+def test_stream_window_and_recovery(client):
+    from investigation.monitor import advance, WINDOW
+
+    def detect(path, body):
+        assert len(body["rows"]) <= 26
+        return client.post("/api/v1" + path, json=body).json()
+
+    state = {}
+    advance(state, "Payment outage", detect)
+    assert [r["severity"] for r in state["samples"][:3]] == ["High", "High", "Critical"]
+    advance(state, "Normal load", detect)
+    assert state["streak"] == 0 and state["samples"][-1]["severity"] == "Normal"
+    for _ in range(17):
+        advance(state, "Slow inventory", detect)
+    rows = state["samples"]
+    assert len(rows) == len({r["trace_id"] for r in rows}) == WINDOW
+    assert rows[-1]["severity"] == "Medium"
+    assert rows[-1]["request"] == state["total"] == 132
+    assert len(state["tail"]) == 20
+
+
+def test_stream_dashboard(client, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    import httpx
+
+    def request(method, url, json=None, **kwargs):
+        return client.request(method, url.split("8010")[-1], json=json)
+
+    monkeypatch.setattr(httpx, "request", request)
+    monkeypatch.setattr(api, "PUBLIC", True)
+    ui = AppTest.from_file("investigation/dashboard.py", default_timeout=45).run()
+    ui.toggle[0].set_value(True).run()
+    assert not ui.exception and not ui.error
+    ui.selectbox[0].select("Payment outage").run()
+    assert ui.metric[1].value == "22"
+    next(b for b in ui.button if b.label == "Investigate alert").click().run()
+    assert any("PAY-503" in c.value for c in ui.caption)
+    ui.toggle[1].set_value(True).run()
+    assert not ui.exception and not ui.error
+    assert not any(b.label == "Investigate alert" for b in ui.button)
