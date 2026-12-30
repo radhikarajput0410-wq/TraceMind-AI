@@ -260,3 +260,47 @@ def test_copilot_context(client):
     assert "p. 3" in follow["guide"]["source"] and "cache" in follow["text"]
     assert answer(report, "What about checkout?", follow)["guide"]["id"] == "PAY-503"
     assert answer(report, "delete all tickets", follow) is None
+
+
+def test_vector_search():
+    from investigation.evaluate_search import evaluate
+    from investigation.knowledge import VECTORS, nearest
+    import numpy as np
+
+    assert np.allclose(nearest(VECTORS, VECTORS[0]),
+                       (VECTORS @ VECTORS[0]).reshape(-1, 3).max(axis=1), atol=1e-6)
+    assert evaluate(retrieve) == (26, [])
+
+
+def test_groq_conversation(client, monkeypatch):
+    import httpx
+    from investigation import assistant
+
+    trace = client.get("/api/v1/runs/example").json()["rows"][7]
+    body = {"trace": {k: v for k, v in trace.items() if k not in ("alert", "score")},
+            "previous": ["And inventory?"], "question": "What should I check next?"}
+    calls = []
+
+    def generate(provider, prompt):
+        calls.append(prompt)
+        assert provider == "groq"
+        assert trace["trace_id"] not in prompt
+        assert "295.0 ms" in prompt and "cache" in prompt and "And inventory?" in prompt
+        return "Check the inventory cache."
+
+    monkeypatch.setattr(assistant, "draft", generate)
+    url = "/api/v1/copilot"
+    result = client.post(url, json=body).json()
+    assert result["draft"] and result["guide"]["id"] == "INV-SLOW"
+    monkeypatch.setattr(api, "PUBLIC", True)
+    assert client.post(url, json=body).status_code == 403
+    assert len(calls) == 1
+    monkeypatch.setattr(api, "PUBLIC", False)
+
+    def unavailable(*args):
+        raise httpx.TimeoutException("offline")
+
+    monkeypatch.setattr(assistant, "draft", unavailable)
+    result = client.post(url, json=body).json()
+    assert result["draft"] is None and "cache" in result["text"]
+    assert client.post(url, json=dict(body, previous=["q"] * 4)).status_code == 422

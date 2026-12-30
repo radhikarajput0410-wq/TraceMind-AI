@@ -9,9 +9,9 @@ Investigate a slow checkout from a single trace. Replay a local ShopFlow workloa
 1. In Overview select **Review alert**. The sample prioritizes request 8 because checkout returned HTTP 503.
 2. Open **Trace investigation** and click **Investigate trace**. Of 348 ms, payment took 295 ms and inventory took 35 ms. The remaining 18 ms are outside those spans. The downstream payment status confirms a 503. The infrastructure cause remains unknown.
 3. In the hosted **Runbook search**, try `stock lookup delayed` and then `latency`. The first retrieves INV-SLOW. The second asks for more evidence.
-4. Open **Copilot**. Ask “Why is checkout slow?”, then “And inventory?” and “What should I check next?”. The selected request supplies measurements. A service follow-up changes the suggested procedure, never the observed trace. The last eight exchanges are kept in session and reset on selection changes. Public Q&A uses intent rules and PDF retrieval. With a provider selected locally, the first question also requests an optional trace summary. Chat text and history stay out of the provider prompt.
+4. Open **Copilot**. Ask “Why is checkout slow?”, then “And inventory?” and “What should I check next?”. The selected request supplies measurements. A service follow-up changes the suggested procedure, never the observed trace. The last eight exchanges are kept in session and reset on selection changes. Public Q&A uses intent rules and PDF retrieval. With a provider selected locally, the first question also requests an optional trace summary. Chat text stays local unless you enable the separate Groq chat option.
 
-The model flags a request. Timing and HTTP rules localize symptoms. Open **Follow-up and source PDF** to verify the cited page in the [ShopFlow guide](investigation/shopflow.pdf). Each of its six pages documents one simulated procedure. The app extracts three passages per page at startup. Search blends lexical similarity (85%, word and character TF-IDF in a 70/30 ratio) with the best passage cosine similarity (15%, eight-dimensional latent semantic analysis learned from this guide). The index stays in memory. No embedding API or external vector database is needed. Shared single terms, lexical scores below 0.13 or a lead below 0.035 return UNKNOWN. These are heuristics, not calibrated probabilities. The hosted app uses templates. Local optional LLMs draft explanations from evidence and guidance. The public demo has no access to private incident history.
+The model flags a request. Timing and HTTP rules localize symptoms. Open **Follow-up and source PDF** to verify the cited page in the [ShopFlow guide](investigation/shopflow.pdf). Each of its six pages documents one simulated procedure. The app extracts three passages per page at startup. Search blends lexical similarity (85%, the stronger of passage TF-IDF for multi-term matches and 70/30 word/character TF-IDF over search terms) with the best passage cosine similarity (15%, eight-dimensional latent semantic analysis learned from this guide). SQLite stores normalized vectors in memory per thread and computes exact cosine matches. No embedding API or external vector database is needed. Shared single terms, lexical scores below 0.13 or a lead below 0.035 return UNKNOWN. These are heuristics, not calibrated probabilities. The hosted app uses templates. Local optional LLMs draft explanations from evidence and guidance. The public demo has no access to private incident history.
 
 ## Quick start on Windows
 
@@ -105,6 +105,23 @@ Resolve an incident, then investigate another alert for the same service. The da
 Local mode requires no hosted key. To enable Gemini or Groq, put GEMINI_API_KEY or GROQ_API_KEY in the ignored root .env file. In Anaconda Prompt set the matching model before starting the app, for example `set "TRACEMIND_GROQ_MODEL=your-model-id"` or `set "TRACEMIND_GEMINI_MODEL=your-model-id"`. Substitute a model available to your account. Restart and explicitly select the provider in the sidebar.
 
 Hosted generation sends the service hypothesis, timing and HTTP evidence and runbook guidance to that provider. Trace IDs and prior ticket text stay local. Check account quotas and pricing before enabling it. Saving an incident does not trigger generation.
+
+### Optional conversational retrieval
+
+With Groq selected locally, tick **Ask Groq about this trace**. This sends the current question and up to three previous questions, trace measurements and the retrieved guide to Groq. Keep identifying data and secrets out of questions. The server excludes trace IDs, timestamps and incident history from the automatic context. Review drafts against the trace. On provider errors the app shows guided answers. Public mode blocks this API.
+
+### Evaluate PDF search
+
+Run `python -m investigation.evaluate_search` to check 26 development queries including six expected abstentions. The initial implementation scored 24/26 and adding passage text improved this to 26/26 with LSA. These examples guided development and do not estimate performance on unseen traffic.
+
+For optional local Sentence Transformer embeddings, run the following in Anaconda Prompt. Keep the same environment variables when launching the app. The one-time download uses Hugging Face. The application loads only local weights. Clear the variable to restore the lightweight Render default.
+
+~~~bat
+python -m pip install "sentence-transformers>=3.4,<6"
+set "TRACEMIND_MINILM_DIR=%USERPROFILE%\tracemind-minilm"
+python -c "import os; from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu', trust_remote_code=False).save(os.environ['TRACEMIND_MINILM_DIR'])"
+python -m investigation.evaluate_search
+~~~
 
 ### Isolated workflow check
 
