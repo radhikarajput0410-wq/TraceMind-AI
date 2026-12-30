@@ -13,6 +13,12 @@ Investigate a slow checkout from a single trace. Replay a local ShopFlow workloa
 
 The model flags a request. Timing and HTTP rules localize symptoms. Open **Follow-up and source PDF** to verify the cited page in the [ShopFlow guide](investigation/shopflow.pdf). Each of its six pages documents one simulated procedure. The app extracts three passages per page at startup. Search blends lexical similarity (85%, the stronger of passage TF-IDF for multi-term matches and 70/30 word/character TF-IDF over search terms) with the best passage cosine similarity (15%, eight-dimensional latent semantic analysis learned from this guide). SQLite stores normalized vectors in memory per thread and computes exact cosine matches. No embedding API or external vector database is needed. Shared single terms, lexical scores below 0.13 or a lead below 0.035 return UNKNOWN. These are heuristics, not calibrated probabilities. The hosted app uses templates. Local optional LLMs draft explanations from evidence and guidance. The public demo has no access to private incident history.
 
+## Read the trace
+
+**Review alert**, **Trace investigation** and the paused **Live monitor** show the same service map and waterfall. Checkout calls both services in sequence. A missing status stays unknown. The chart packs the child durations together and places the remaining time at the end for display. Span start times are unavailable. Expand rows to see the time share or align starts to compare duration. If children exceed the parent, only independent lengths are shown.
+
+For sample request 8, payment took 295 of 348 ms (84.8%). That is a useful lead for investigation. Timing alone cannot establish the infrastructure cause.
+
 ## Live monitor
 
 Turn on **Live monitor · simulated traffic** for an independent session. Select a profile and enable **Auto-refresh**. The first 24 synthetic requests are ready immediately. Each active refresh adds six requests roughly every three seconds. Synthetic completion times model load independently of wall time. Switching profiles starts a fresh stream. Pause before leaving the monitor.

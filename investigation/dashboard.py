@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from investigation.timeline import timeline
+from investigation.trace_view import render_trace
 from investigation.knowledge import PDF, retrieve
 
 st.set_page_config(page_title="TraceMind • Operations", page_icon="🔎", layout="wide")
@@ -80,8 +81,9 @@ st.html(f"""<div class="tm-head"><svg width="34" height="34" viewBox="0 0 34 34"
 <rect width="34" height="34" rx="10" fill="#4ce0c5"/>
 <path d="M5 18h6l4-10 5 18 3-10h6" stroke="#09232a" stroke-width="3" fill="none" stroke-linejoin="round"/>
 </svg><span class="tm-logo">TraceMind</span> / ShopFlow <span class="tm-tag">{badge}</span></div>""")
-st.title("Checkout reliability")
-if st.toggle("Live monitor · simulated traffic"):
+heading, monitor_switch = st.columns([3, 1], vertical_alignment="center")
+heading.title("Checkout reliability")
+if monitor_switch.toggle("Live monitor · simulated traffic"):
     from investigation.monitor import render as render_monitor
     render_monitor(st, api)
     st.stop()
@@ -109,7 +111,7 @@ with overview:
             summary, action = st.columns([3, 1], vertical_alignment="center")
             signal = "Server error" if errors.iloc[focus] else "Latency alert"
             summary.markdown(f"**{signal}**  ·  Request **#{focus+1}**  ·  HTTP **{row['http_status']}**  ·  {row['order_ms']:.0f} ms")
-            summary.caption("Server errors appear first, followed by the slowest flagged checkouts.")
+            summary.caption(f"Inventory {row['inventory_ms']:.1f} ms   ·   Payment {row['payment_ms']:.1f} ms   ·   Server errors prioritized")
             if action.button("Review alert", type="primary", width="stretch"):
                 st.session_state.focus_report = api("/investigate", {
                     k:v for k,v in row.items() if k not in ("alert", "score")
@@ -120,6 +122,7 @@ with overview:
                 st.caption(" · ".join(quick["evidence"]))
                 st.write(quick["runbook"]["action"])
                 st.caption(quick["runbook"]["source"] + "  ·  Local preview")
+                render_trace(st, row, focus + 1, "overview_compare")
     else:
         st.success("No flagged requests in this run.")
     left, right = st.columns([2, 1])
@@ -144,14 +147,14 @@ with overview:
         st.altair_chart(trend, width="stretch")
     with right.container(border=True):
         st.subheader("Service latency")
-        st.caption("Median (p50) and slowest 5% boundary (p95)")
-        ceiling = max(df[list(labels)].max().max(), 1)
+        st.caption("Median and 95th percentile, in milliseconds")
+        ceiling = max(df[list(labels)].quantile(.95).max(), 1)
         for (col, name), color in zip(labels.items(), ["#42DAC4", "#A89AFF", "#FFC379"]):
             values = df[col]
             p95 = values.quantile(.95)
             st.html(f"""<div class="tm-row"><b>{name}</b><span>{values.median():.1f} / <b>{p95:.1f} ms</b></span></div>
             <div class="tm-track"><div style="width:{100*p95/ceiling:.2f}%;background:{color}"></div></div>""")
-        st.caption(f"Bars compare p95 on a shared 0–{ceiling:.0f} ms scale.")
+        st.caption(f"Bars show p95 on a shared 0–{ceiling:.0f} ms scale.")
     with st.container(border=True):
         st.subheader("Alert timeline")
         st.caption("Each bar counts flagged requests in a consecutive group. HTTP errors take priority when both detectors fire.")
@@ -159,8 +162,9 @@ with overview:
     st.caption("Open Trace investigation to inspect a request and review the recommended checks.")
 with traces:
     st.subheader("Request explorer")
-    search = st.text_input("Find a trace", placeholder="Paste a trace ID or prefix").strip()
-    flagged = st.checkbox("Flagged only", value=True)
+    finder, filters = st.columns([3, 1], vertical_alignment="bottom")
+    search = finder.text_input("Find a trace", placeholder="Paste a trace ID or prefix").strip()
+    flagged = filters.checkbox("Flagged only", value=True)
     subset = df[df.alert] if flagged else df
     subset = subset[subset.trace_id.str.startswith(search)].copy()
     subset["Signal"] = ["HTTP 5xx" if code >= 500 else "Latency" if alert else "Normal"
@@ -171,8 +175,8 @@ with traces:
             "No matching requests. Clear the search or uncheck Flagged only."
         )
     else:
-        st.caption(f"{len(subset):,} matching requests")
-        st.dataframe(subset[["Request", "Signal", "http_status", "order_ms", "inventory_ms", "payment_ms", "score", "trace_id"]], hide_index=True, height=190, width="stretch")
+        with st.expander(f"{len(subset):,} matching requests · View model scores"):
+            st.dataframe(subset[["Request", "Signal", "http_status", "order_ms", "inventory_ms", "payment_ms", "score", "trace_id"]], hide_index=True, height=190, width="stretch")
         idx = st.selectbox(
             "Inspect a request",
             list(subset.index),
@@ -180,6 +184,7 @@ with traces:
                 f"#{i+1}  •  {df.at[i, 'trace_id'][:12]}  •  HTTP {df.at[i, 'http_status']}  •  {df.at[i, 'order_ms']:.0f} ms"
             ),
         )
+        render_trace(st, result["rows"][idx], idx + 1, "trace_compare")
         score_value = df.at[idx, "score"]
         if threshold is not None and pd.notna(score_value):
             st.caption(f"Model score {score_value:.3f}  ·  threshold {threshold:.2f}  ·  HTTP {df.at[idx, 'http_status']}")

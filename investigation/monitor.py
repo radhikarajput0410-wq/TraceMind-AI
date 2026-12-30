@@ -117,6 +117,8 @@ def render(st, api):
         number = st.selectbox("Inspect alert", list(reversed(options)),
                               format_func=lambda n: f"#{n} · {options[n]['severity']} · HTTP {options[n]['http_status']}")
         row = options[number]
+        from investigation.trace_view import render_trace
+        render_trace(st, row, number, "monitor_compare")
         if st.button("Investigate alert", type="primary"):
             state["report"] = api("/investigate", {k: v for k, v in row.items()
                 if k not in ("alert", "score", "request", "severity")})

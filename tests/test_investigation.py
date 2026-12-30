@@ -347,3 +347,22 @@ def test_stream_dashboard(client, monkeypatch):
     ui.toggle[1].set_value(True).run()
     assert not ui.exception and not ui.error
     assert not any(b.label == "Investigate alert" for b in ui.button)
+
+
+def test_trace_layout():
+    from investigation.trace_view import breakdown, dependency_map, waterfall
+    row = dict(order_ms=348, inventory_ms=35, payment_ms=295, http_status=503, payment_status=503)
+    assert breakdown(row) == (348, 35, 295, 18)
+    assert dependency_map(row).count("HTTP 503") == 2
+    assert "Status unavailable" in dependency_map(row)
+    assert "84.8% of checkout" in waterfall(row)
+    assert "margin-left:10.05747%" in waterfall(row)
+    assert waterfall(row, True).count("margin-left:0.00000%") == 4
+    row.pop("payment_status")
+    assert dependency_map(row).count("Status unavailable") == 2
+    row["order_ms"] = 200
+    assert waterfall(row).count("margin-left:0.00000%") == 3
+    assert "Other" not in waterfall(row)
+    assert "nan" not in waterfall(dict(order_ms=0, payment_ms=0, inventory_ms=0))
+    with pytest.raises(ValueError):
+        breakdown(dict(row, payment_ms=-1))
