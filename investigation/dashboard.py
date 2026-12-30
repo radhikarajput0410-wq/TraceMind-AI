@@ -28,42 +28,53 @@ def api(path, payload=None, method=None):
         st.stop()
 
 
-st.sidebar.title("TraceMind")
-st.sidebar.caption("SHOPFLOW  /  OPERATIONS")
+st.html("""
+<style>
+.block-container {max-width:1440px;padding-top:3.6rem;padding-bottom:3rem}
+[data-testid="stMetric"],[data-testid="stVerticalBlockBorderWrapper"]{background:#101b2a;border-color:#263548!important;border-radius:16px}
+[data-testid="stMetricValue"]{font-weight:620;letter-spacing:-.04em}
+[data-testid="stMetricLabel"] p{color:#b4c6dc;font-size:.88rem}
+[data-testid="stMetric"]{border-top:2px solid #49d8c4!important}
+[data-testid="stColumn"]:nth-child(2) [data-testid="stMetric"]{border-top-color:#ffc379!important}
+[data-testid="stColumn"]:nth-child(3) [data-testid="stMetric"]{border-top-color:#a89aff!important}
+[data-testid="stColumn"]:nth-child(4) [data-testid="stMetric"]{border-top-color:#ff8295!important}
+.stApp h3{font-size:1.15rem;letter-spacing:-.02em;padding-top:.2rem}
+.stApp h1{font-size:clamp(1.65rem,3vw,2.25rem);letter-spacing:-.045em;padding:0}
+.tm-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:#9db4cc;font-size:14px}
+.tm-logo{font-weight:750;letter-spacing:-.04em;color:#edf7ff;font-size:21px}
+.tm-tag{margin-left:auto;border-radius:20px;background:#133638;color:#75e5d1;padding:5px 12px;font-size:12px}
+.tm-row{display:flex;justify-content:space-between;gap:12px;font-size:14px;margin:9px 0}
+.tm-track{height:8px;border-radius:6px;background:#253248;margin-bottom:19px;overflow:hidden}
+.tm-track div{height:100%;border-radius:6px}
+</style>""")
 available = api("/runs")
 public = available.get("public_demo", False)
 if public:
-    st.sidebar.info("Read-only demo · sample traces and local explanations only")
-provider = st.sidebar.selectbox(
-    "Explanation", ["local", *available.get("providers", [])]
-)
-if provider != "local":
-    st.sidebar.info(
-        "Investigate sends timings, status codes, hypothesis and a runbook to "
-        + provider
-        + ". No trace IDs or history."
-    )
-run = st.sidebar.selectbox("Checkout run", available["runs"])
-if st.sidebar.button("Refresh measurements"):
-    st.session_state.pop("cache", None)
+    provider, run = "local", "example"
+else:
+    st.sidebar.title("Workspace")
+    provider = st.sidebar.selectbox("Explanation", ["local", *available.get("providers", [])])
+    if provider != "local":
+        st.sidebar.info("Investigate sends timings, status codes, hypothesis and runbook guidance to "
+                        + provider + ". No trace IDs or history.")
+    run = st.sidebar.selectbox("Checkout run", available["runs"])
+    if st.sidebar.button("Refresh measurements"):
+        st.session_state.pop("cache", None)
+    st.sidebar.markdown("[API reference](http://127.0.0.1:8010/docs)")
 if st.session_state.get("cache", (None,))[0] != run:
+    st.session_state.pop("report", None)
+    st.session_state.pop("focus_report", None)
     st.session_state.cache = (run, api("/runs/" + run))
 result = st.session_state.cache[1]
-st.sidebar.markdown("**Detector**")
-st.sidebar.write(result["mode"])
-if result["threshold"] is None:
-    st.sidebar.warning("No trained bundle found. Showing rule-based alerts.")
-else:
-    st.sidebar.caption(f"Alert threshold {result['threshold']:.2f} or HTTP 5xx")
-if not public:
-    st.sidebar.markdown("[API reference](http://127.0.0.1:8010/docs)")
+badge = "Read-only demo" if public else "Local workspace"
+st.html(f"""<div class="tm-head"><svg width="34" height="34" viewBox="0 0 34 34">
+<rect width="34" height="34" rx="10" fill="#4ce0c5"/>
+<path d="M5 18h6l4-10 5 18 3-10h6" stroke="#09232a" stroke-width="3" fill="none" stroke-linejoin="round"/>
+</svg><span class="tm-logo">TraceMind</span> / ShopFlow <span class="tm-tag">{badge}</span></div>""")
 st.title("Checkout reliability")
-st.caption(f"{result['mode']}  ·  {provider} explanations")
-st.caption(
-    "Illustrative sample • simulated traces"
-    if run == "example"
-    else f"ShopFlow V2 • local replay • {run}"
-)
+threshold = result["threshold"]
+policy = f"score ≥ {threshold:.2f} or HTTP 5xx" if threshold is not None else "demo rules"
+st.caption(f"{'Simulated sample' if run == 'example' else 'Replay ' + run}   ·   {result['mode']}   ·   {policy}   ·   {provider} explanations")
 df = pd.DataFrame(result["rows"])
 df["Request"] = df.index + 1
 df["alert"] = df.alert.astype(bool)
@@ -73,10 +84,31 @@ a.metric("Requests", f"{len(df):,}", border=True)
 b.metric("Flagged", f"{df.alert.sum():,} · {df.alert.mean():.1%}", border=True)
 c.metric("Checkout p95", f"{df.order_ms.quantile(.95):,.0f} ms", border=True)
 d.metric("HTTP 5xx", f"{errors.sum():,}", border=True)
-overview, traces, queue = st.tabs(["Overview", "Trace investigation", "Incident queue"])
+overview, traces, queue = st.tabs(["Overview", "Trace investigation", "Runbook search" if public else "Incident queue"])
 with overview:
     import altair as alt
 
+    priority = df[df.alert].assign(server=errors).sort_values(["server", "order_ms"], ascending=False)
+    if not priority.empty:
+        focus = int(priority.index[0])
+        row = result["rows"][focus]
+        with st.container(border=True):
+            summary, action = st.columns([3, 1], vertical_alignment="center")
+            signal = "Server error" if errors.iloc[focus] else "Latency alert"
+            summary.markdown(f"**{signal}**  ·  Request **#{focus+1}**  ·  HTTP **{row['http_status']}**  ·  {row['order_ms']:.0f} ms")
+            summary.caption("Server errors appear first, followed by the slowest flagged checkouts.")
+            if action.button("Review alert", type="primary", width="stretch"):
+                st.session_state.focus_report = api("/investigate", {
+                    k:v for k,v in row.items() if k not in ("alert", "score")
+                })
+            quick = st.session_state.get("focus_report")
+            if quick and quick["trace"]["trace_id"] == row["trace_id"]:
+                st.markdown("**" + quick["reason"] + "**")
+                st.caption(" · ".join(quick["evidence"]))
+                st.write(quick["runbook"]["action"])
+                st.caption(quick["runbook"]["source"] + "  ·  Local preview")
+    else:
+        st.success("No flagged requests in this run.")
     left, right = st.columns([2, 1])
     with left.container(border=True):
         st.subheader("Latency by request")
@@ -99,12 +131,14 @@ with overview:
         st.altair_chart(trend, width="stretch")
     with right.container(border=True):
         st.subheader("Service latency")
-        st.caption("p50 and p95 in milliseconds")
-        for col, name in labels.items():
+        st.caption("Median (p50) and slowest 5% boundary (p95)")
+        ceiling = max(df[list(labels)].max().max(), 1)
+        for (col, name), color in zip(labels.items(), ["#42DAC4", "#A89AFF", "#FFC379"]):
             values = df[col]
-            st.markdown(f"**{name}**  ·  p50 {values.median():.1f}  /  p95 {values.quantile(.95):.1f}")
-            st.progress(float(values.quantile(.95) / max(df[list(labels)].max().max(), 1)))
-        st.caption("Bars show p95 relative to the largest observed latency.")
+            p95 = values.quantile(.95)
+            st.html(f"""<div class="tm-row"><b>{name}</b><span>{values.median():.1f} / <b>{p95:.1f} ms</b></span></div>
+            <div class="tm-track"><div style="width:{100*p95/ceiling:.2f}%;background:{color}"></div></div>""")
+        st.caption(f"Bars compare p95 on a shared 0–{ceiling:.0f} ms scale.")
     with st.container(border=True):
         st.subheader("Alert timeline")
         st.caption("Each bar counts flagged requests in a consecutive group. HTTP errors take priority when both detectors fire.")
@@ -115,14 +149,17 @@ with traces:
     search = st.text_input("Find a trace", placeholder="Paste a trace ID or prefix").strip()
     flagged = st.checkbox("Flagged only", value=True)
     subset = df[df.alert] if flagged else df
-    subset = subset[subset.trace_id.str.startswith(search)]
+    subset = subset[subset.trace_id.str.startswith(search)].copy()
+    subset["Signal"] = ["HTTP 5xx" if code >= 500 else "Latency" if alert else "Normal"
+                        for code, alert in zip(subset.http_status, subset.alert)]
+    subset = subset.sort_values(["http_status", "order_ms"], ascending=False)
     if subset.empty:
-        st.success(
+        st.info(
             "No matching requests. Clear the search or uncheck Flagged only."
         )
     else:
         st.caption(f"{len(subset):,} matching requests")
-        st.dataframe(subset[["Request", "http_status", "order_ms", "inventory_ms", "payment_ms", "score", "trace_id"]], hide_index=True, height=190, width="stretch")
+        st.dataframe(subset[["Request", "Signal", "http_status", "order_ms", "inventory_ms", "payment_ms", "score", "trace_id"]], hide_index=True, height=190, width="stretch")
         idx = st.selectbox(
             "Inspect a request",
             list(subset.index),
@@ -130,6 +167,9 @@ with traces:
                 f"#{i+1}  •  {df.at[i, 'trace_id'][:12]}  •  HTTP {df.at[i, 'http_status']}  •  {df.at[i, 'order_ms']:.0f} ms"
             ),
         )
+        score_value = df.at[idx, "score"]
+        if threshold is not None and pd.notna(score_value):
+            st.caption(f"Model score {score_value:.3f}  ·  threshold {threshold:.2f}  ·  HTTP {df.at[idx, 'http_status']}")
         payload = {
             k: v for k, v in result["rows"][idx].items() if k not in ("alert", "score")
         }
@@ -150,19 +190,22 @@ with traces:
             with st.container(border=True):
                 st.markdown("**Investigation brief**")
                 st.text(report["summary"])
-            with st.expander(
-                "Related resolved incidents", expanded=bool(report.get("similar"))
-            ):
-                if not report.get("similar"):
-                    st.caption(
-                        "No close same-service matches among the latest 100 resolved incidents."
-                    )
-                for match in report.get("similar", []):
-                    st.text(f"{match['title']} • similarity {match['similarity']:.2f}")
-                    st.caption(match["id"])
-            st.write(
-                "Runbook", report["runbook"]["id"], "—", report["runbook"]["action"]
-            )
+            if not public:
+                with st.expander(
+                    "Related resolved incidents", expanded=bool(report.get("similar"))
+                ):
+                    if not report.get("similar"):
+                        st.caption(
+                            "No close same-service matches among the latest 100 resolved incidents."
+                        )
+                    for match in report.get("similar", []):
+                        st.text(f"{match['title']} • similarity {match['similarity']:.2f}")
+                        st.caption(match["id"])
+            guide = report["runbook"]
+            st.markdown("**Next checks**")
+            st.write(guide["action"])
+            st.write(guide["check"])
+            st.caption(guide["source"] + " · Suggested checks, cause unconfirmed")
             st.download_button(
                 "Download evidence", json.dumps(report, indent=2), "trace-report.json"
             )
@@ -171,7 +214,18 @@ with traces:
                 st.success("Saved in incident queue • " + saved["id"])
 with queue:
     if public:
-        st.info("Incident history is private. Run TraceMind locally to save and resolve incidents.")
+        from investigation.graph import retrieve
+
+        st.subheader("Find a troubleshooting guide")
+        st.caption("Search six ShopFlow guides by symptom. Try “stock lookup delayed” or “gateway unavailable”.")
+        symptom = st.text_input("Describe a symptom", max_chars=200, placeholder="What happened during checkout?")
+        if symptom.strip():
+            guide = retrieve(symptom)
+            with st.container(border=True):
+                st.markdown("**" + guide["title"] + "**")
+                st.write(guide["action"])
+                st.write(guide["check"])
+                st.caption(guide["source"] + " · Local keyword and spelling match")
         st.stop()
     st.subheader("Incident history")
     status = st.selectbox("Incident status", ["All", "OPEN", "RESOLVED"])

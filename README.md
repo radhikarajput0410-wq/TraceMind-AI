@@ -2,6 +2,16 @@
 
 Investigate a slow checkout from a single trace. Replay a local ShopFlow workload, inspect service timings, find a troubleshooting procedure, and save an incident for human review. No API key or cloud subscription is needed for the default workflow.
 
+[Open the hosted demo](https://tracemind-ai-1d6h.onrender.com/)
+
+## Follow a checkout in one minute
+
+1. In Overview select **Review alert**. The sample prioritizes request 8 because checkout returned HTTP 503.
+2. Open **Trace investigation** and click **Investigate trace**. Of 348 ms, payment took 295 ms and inventory took 35 ms. The remaining 18 ms are outside those spans. The downstream payment status confirms a 503. The infrastructure cause remains unknown.
+3. In the hosted **Runbook search**, try `stock lookup delayed` and then `latency`. The first retrieves INV-SLOW. The second asks for more evidence.
+
+The model flags a request. Timing and HTTP rules localize symptoms. Retrieval ranks six authored guides using word and character TF-IDF with weights 0.7 and 0.3. Scores below 0.13 or a lead below 0.035 return UNKNOWN. These are heuristics, not calibrated probabilities. The hosted app uses templates. Local optional LLMs draft explanations from evidence and guidance. The public demo has no access to private incident history.
+
 ## Quick start on Windows
 
 From the repository root in Anaconda Prompt, use the environment where you trained the model.

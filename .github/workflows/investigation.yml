@@ -95,6 +95,10 @@ jobs:
           httpx.Client(transport=httpx.HTTPTransport(retries=8)).get("http://127.0.0.1:8501/_stcore/health").raise_for_status()
           ui = AppTest.from_file("investigation/dashboard.py", default_timeout=45).run()
           assert not ui.exception and not ui.error
+          next(b for b in ui.button if b.label == "Review alert").click().run()
+          assert any("PAY-503" in c.value for c in ui.caption)
+          next(t for t in ui.text_input if t.label == "Describe a symptom").set_value("stock lookup delayed").run()
+          assert any("INV-SLOW" in c.value for c in ui.caption)
           next(b for b in ui.button if b.label == "Investigate trace").click().run()
           assert not ui.exception and not ui.error
           assert not any(b.label == "Confirm and save incident" for b in ui.button)

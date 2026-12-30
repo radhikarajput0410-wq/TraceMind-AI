@@ -215,3 +215,22 @@ def test_timeline_counts():
     assert "No alerts" in timeline([False], [200])
     grouped = timeline([True] * 101, [200] * 100 + [503])
     assert "Request 100–101 · HTTP 5xx 1 · Latency 1" in grouped
+
+
+@pytest.mark.parametrize("query, expected", [
+    ("stock lookup delayed", "INV-SLOW"),
+    ("inventry slow", "INV-SLOW"),
+    ("gateway unavailable", "PAY-503"),
+    ("connection pool waits", "PAY-SLOW"),
+    ("worker queue", "ORDER"),
+    ("both services slow together", "BOTH"),
+    ("printer jam", "UNKNOWN"),
+    ("latency", "UNKNOWN"),
+    ("payment", "UNKNOWN"),
+    ("", "UNKNOWN"),
+])
+def test_runbook_search(query, expected):
+    guide = retrieve(query)
+    assert guide["id"] == expected
+    assert expected in guide["source"]
+    assert guide["check"]
