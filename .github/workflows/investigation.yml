@@ -65,14 +65,14 @@ jobs:
               assert c.post(base+"investigate?provider=groq", json=row).status_code == 403
               assert c.post(base+"investigate", json=row).json()["runbook"]["id"] == "PAY-503"
           PY
-      - name: Build private Space package with disposable model
+      - name: Build private Render package with disposable model
         run: |
           mkdir -p /tmp/space
           docker run --rm -i --user "$(id -u):$(id -g)" -v /tmp/space:/output tracemind-local python - <<'PY'
           import json
           from pathlib import Path
           from tempfile import TemporaryDirectory
-          from investigation.deploy_space import package
+          from investigation.deploy_render import export
           from investigation.api import demo
           from investigation.experiment import train
           with TemporaryDirectory() as root:
@@ -83,9 +83,9 @@ jobs:
               df[["trace_id","is_anomaly"]].to_csv(folder / "labels.csv", index=False)
               (folder / "complete.json").write_text(json.dumps({"rows":len(df)}))
               train(folder, folder / "model.joblib")
-              package(Path("/output"), folder / "model.joblib")
+              export(Path("/output/render"), folder / "model.joblib")
           PY
-          docker build -t space-preview /tmp/space
+          docker build -t space-preview /tmp/space/render
           docker run -d --name preview space-preview
           trap 'docker logs preview; docker rm -f preview' EXIT
           docker exec -i preview python - <<'PY'
