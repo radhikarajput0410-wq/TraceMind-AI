@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: tracemind-ai
+    runtime: docker
+    branch: feature/end-to-end
+    dockerfilePath: ./investigation/Render.Dockerfile
+    plan: free
+    autoDeployTrigger: checksPass
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: PORT
+        value: "8501"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"

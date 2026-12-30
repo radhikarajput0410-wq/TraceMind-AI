@@ -122,3 +122,9 @@ python -m investigation.deploy_space --create TraceMind-AI
 Enter a Hugging Face write token at the hidden prompt. The script creates a new private Space under your account and refuses to overwrite an existing one. The upload includes app source and your trained model. No Groq key is needed. Keep the Space private if you want to restrict downloads of the model or source.
 
 Open the printed Space URL and wait for Running. Verify the detector name, threshold and the alert count from the local check. Investigate request 8 and check for PAY-503. The demo intentionally omits ticket management and hosted AI. If a build fails, inspect the build log before creating another Space.
+
+### Render from this repository
+
+Run `python -m investigation.deploy_render` from the updated feature/end-to-end branch in the environment where you trained the detector. Confirm only if you want to share the trained model with everyone who can access this repository. A public repository makes it publicly downloadable. The command validates your trusted local model and commits the detector and scikit-learn pin only. It pushes the branch including any earlier unpushed commits.
+
+Create a Render Blueprint from feature/end-to-end using render.yaml. Review the free plan before deploying. The Docker build requires the model. The dashboard serves simulated traces with evidence templates and no ticket access or hosted LLM calls.
