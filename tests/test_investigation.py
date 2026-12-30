@@ -328,6 +328,7 @@ def test_stream_window_and_recovery(client):
 
 
 def test_stream_dashboard(client, monkeypatch):
+    from pathlib import Path
     from streamlit.testing.v1 import AppTest
     import httpx
 
@@ -336,7 +337,7 @@ def test_stream_dashboard(client, monkeypatch):
 
     monkeypatch.setattr(httpx, "request", request)
     monkeypatch.setattr(api, "PUBLIC", True)
-    ui = AppTest.from_file("investigation/dashboard.py", default_timeout=45).run()
+    ui = AppTest.from_file(str(Path(api.__file__).with_name("dashboard.py")), default_timeout=45).run()
     ui.toggle[0].set_value(True).run()
     assert not ui.exception and not ui.error
     ui.selectbox[0].select("Payment outage").run()
