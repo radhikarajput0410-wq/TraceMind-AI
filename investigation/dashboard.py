@@ -93,7 +93,7 @@ a.metric("Requests", f"{len(df):,}", border=True)
 b.metric("Flagged", f"{df.alert.sum():,} · {df.alert.mean():.1%}", border=True)
 c.metric("Checkout p95", f"{df.order_ms.quantile(.95):,.0f} ms", border=True)
 d.metric("HTTP 5xx", f"{errors.sum():,}", border=True)
-overview, traces, queue = st.tabs(["Overview", "Trace investigation", "Runbook search" if public else "Incident queue"])
+overview, traces, queue, chat = st.tabs(["Overview", "Trace investigation", "Runbook search" if public else "Incident queue", "Copilot"])
 with overview:
     import altair as alt
 
@@ -221,6 +221,10 @@ with traces:
             if not public and st.button("Confirm and save incident"):
                 saved = api("/review", payload)
                 st.success("Saved in incident queue • " + saved["id"])
+with chat:
+    from investigation.copilot import render
+
+    render(st, api, run, provider, result, None if subset.empty else idx)
 with queue:
     if public:
 

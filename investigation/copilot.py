@@ -1,0 +1,105 @@
+"""Bounded trace Q&A. Questions and conversation stay in the UI session."""
+import re
+
+from investigation.knowledge import PDF, retrieve
+
+
+def answer(report, question, previous=None):
+    words = set(re.findall(r"[a-z0-9]+", question.lower()))
+    trace = report["trace"]
+    guide = report["runbook"]
+    scope = "trace"
+    if words & {"inventory", "stock", "payment", "gateway", "card"}:
+        inv = bool(words & {"inventory", "stock"})
+        pay = bool(words & {"payment", "gateway", "card"})
+        if inv and pay:
+            scope = "both"
+        elif inv:
+            scope = "inventory"
+            guide = retrieve("inventory latency slow")
+        else:
+            scope = "payment"
+            guide = retrieve("payment failure 503" if trace.get("payment_status") == 503
+                             else "payment latency slow")
+    elif previous and not words & {"checkout", "trace", "request", "order", "503"}:
+        scope, guide = previous["scope"], previous["guide"]
+
+    observed = " · ".join(report["evidence"])
+    note = ""
+    if guide["id"] != report["runbook"]["id"]:
+        note = "This guide covers a different symptom. The trace does not establish that condition. "
+    if words & {"check", "checks", "next", "fix", "verify", "troubleshoot", "karu", "kare"}:
+        text = note + guide["action"] + " " + guide["check"]
+    elif words & {"then", "else", "escalate", "after", "follow", "aur"}:
+        text = note + guide["follow"]
+    elif words & {"source", "pdf", "citation", "guide", "runbook"}:
+        text = guide["title"] + ". Download the PDF below for the procedure."
+    elif words & {"evidence", "proof", "timings", "breakdown", "compare", "numbers", "data"}:
+        text = observed
+    elif (words & {"why", "slow", "latency", "failed", "failure", "error", "503", "cause",
+                   "explain", "happened", "kyu", "kyun", "delay", "status", "time", "long",
+                   "checkout", "trace", "bottleneck", "summary", "overhead"}
+          or words & {"payment", "inventory", "gateway", "stock", "card"}):
+        text = report["reason"] + ". " + observed + ". The underlying cause is unconfirmed."
+        if scope in {"payment", "inventory"}:
+            text = f"{scope.title()} took {trace[scope + '_ms']:.1f} ms. " + text
+        text += " " + note + guide["action"]
+    else:
+        return None
+    return {"scope": scope, "guide": guide, "text": text}
+
+
+def render(st, api, run, provider, result, idx):
+    st.subheader("Investigation copilot")
+    if idx is None:
+        st.info("Select a matching request in Trace investigation first.")
+        return
+    row = result["rows"][idx]
+    payload = {k: v for k, v in row.items() if k not in ("alert", "score")}
+    context = (run, provider, payload)
+    if st.session_state.get("copilot_context") != context:
+        st.session_state.copilot_context = context
+        st.session_state.turns = []
+        st.session_state.brief = None
+    turns = st.session_state.turns
+    left, right = st.columns([4, 1])
+    left.markdown(f"**Request #{idx+1}** · HTTP {row['http_status']} · {row['order_ms']:.1f} ms")
+    left.caption("Change the request in Trace investigation. Chat resets when the selection changes.")
+    if right.button("Clear chat"):
+        turns.clear()
+        st.session_state.brief = None
+    st.caption("Guided answers from trace measurements and the ShopFlow PDF. Questions stay in this session.")
+    suggestion = None
+    prompts = ["Why is checkout slow?", "Show evidence", "What should I check next?"]
+    for col, prompt in zip(st.columns(3), prompts):
+        if col.button(prompt, width="stretch"):
+            suggestion = prompt
+    history = st.container()
+    question = st.chat_input("Ask about timings, a service, or next checks", max_chars=300)
+    question = (question or suggestion or "").strip()
+    if question:
+        if st.session_state.brief is None:
+            st.session_state.brief = api("/investigate?provider=" + provider, payload)
+        brief = st.session_state.brief
+        previous = next((a for _, a in reversed(turns) if a), None)
+        turns.append((question, answer(brief, question, previous)))
+        del turns[:-8]
+    with history:
+        if not turns:
+            st.info("Start with a question above. Try “And payment?” followed by “What should I check next?”")
+        for question, reply in turns:
+            with st.chat_message("user"):
+                st.text(question)
+            with st.chat_message("assistant"):
+                if not reply:
+                    st.write("I can help with this request’s timing, HTTP status and runbook checks. Try “Show evidence”.")
+                    continue
+                st.write(reply["text"])
+                st.caption(reply["guide"]["source"] + " · " + reply["guide"]["title"])
+        if turns:
+            brief = st.session_state.brief
+            if brief["generation"] != "Evidence template":
+                with st.expander("Trace summary · " + brief["generation"]):
+                    st.text(brief["summary"])
+            st.download_button("Download source PDF", PDF.read_bytes(), "shopflow.pdf",
+                               "application/pdf", key="copilot_pdf")

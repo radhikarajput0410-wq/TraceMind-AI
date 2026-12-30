@@ -245,3 +245,18 @@ def test_pdf_citations():
         assert guide["follow"] and retrieve(guide["terms"]) == guide
     assert "query plans" in retrieve("stock lookup delayed")["follow"]
     assert "p. 1" in retrieve("gateway unavailable")["source"]
+
+
+def test_copilot_context(client):
+    from investigation.copilot import answer
+    trace = client.get("/api/v1/runs/example").json()["rows"][7]
+    payload = {k: v for k, v in trace.items() if k not in ("alert", "score")}
+    report = client.post("/api/v1/investigate", json=payload).json()
+    first = answer(report, "Why is checkout slow?")
+    assert "295.0 ms" in first["text"] and "503" in first["text"]
+    other = answer(report, "And inventory?", first)
+    assert "35.0 ms" in other["text"] and "different symptom" in other["text"]
+    follow = answer(report, "What should I check next?", other)
+    assert "p. 3" in follow["guide"]["source"] and "cache" in follow["text"]
+    assert answer(report, "What about checkout?", follow)["guide"]["id"] == "PAY-503"
+    assert answer(report, "delete all tickets", follow) is None
